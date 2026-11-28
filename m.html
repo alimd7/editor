@@ -3601,6 +3601,12 @@ async function opsUndo(ops){
     else if (o.t === "del"){ const pn = o.pu ? findNode(o.pu) : CUR.root; if (pn) await restoreTree(pn, o.order, o.tree); }
   }
 }
+document.addEventListener("selectionchange", () => {   // لمسة عابرة في الصفحة «القابلة للتحرير» تضع مؤشراً بمقبض أزرق: أزله (التظليل الحقيقي لا يُمسّ)
+  const s = getSelection(); if (!s || !s.rangeCount || !s.isCollapsed) return;
+  const n = s.anchorNode, e = n && (n.nodeType === 1 ? n : n.parentElement); if (!e || e.closest("textarea")) return;
+  const o = e.closest("#pTree.ce, #pRefs.ce"); if (!o) return;
+  s.removeAllRanges(); if (document.activeElement === o) o.blur();
+});
 function gbarPages(on){                              // صفحات الغراف «قابلة للتحرير» في نظر المتصفح بلا لوحة مفاتيح: فلا يظهر بحث جوجل عند التظليل
   for (const o of [pTree, $("#pRefs")]){
     if (on){ o.setAttribute("contenteditable", "true"); o.setAttribute("inputmode", "none"); o.setAttribute("virtualkeyboardpolicy", "manual"); o.spellcheck = false; o.classList.add("ce"); }
