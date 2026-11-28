@@ -107,7 +107,9 @@ a.ext{color:var(--link);text-decoration:underline;word-break:break-all}
 .bref{border-bottom:1px dashed var(--mut)}
 .pmsg{padding:28px 16px;text-align:center;color:var(--mut);font-size:15px}
 .blk.day{margin:0 0 6px}
-.blk.day>.row.dayh{display:block;margin:16px 0 4px;border-bottom:1px solid var(--line);padding-bottom:3px}
+.blk.day>.row.dayh{display:flex;align-items:baseline;gap:8px;margin:16px 0 4px;border-bottom:1px solid var(--line);padding-bottom:3px}
+.blk.day.dcol>.row.dayh{margin:8px 0 0}
+.blk.day .dtg{color:var(--mut);width:22px;text-align:center;flex:none;font-size:1.05em}
 .blk.day>.row.dayh .dayt{font-weight:700;color:var(--acc);font-size:1.02em;unicode-bidi:plaintext}
 .blk.day>.kids{margin-inline-start:0;padding-inline-start:0;border:0}
 .blk.day.dayhit>.row.dayh{background:var(--sel);border-radius:6px}
@@ -2055,9 +2057,8 @@ function pagesInfo(){
 }
 function dailyRow(){                                 // مدخل اليوميات في أعلى قائمة البحث
   const d = el("div", "it sp"); d.dataset.d = "1";
-  d.appendChild(el("span", "pi", IC_PAGE));
+  d.appendChild(el("span", "pi", '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>'));
   const a = el("span", "t"); a.textContent = "اليوميات"; d.appendChild(a);
-  const b = el("span", "s"); b.textContent = "الأيام التي فيها كتابة، واليوم"; d.appendChild(b);
   return d;
 }
 function pageRow(title, sub, data, special){
@@ -2447,6 +2448,7 @@ async function dayLoadM(c){                          // عقدة يوم: صفح�
   const u = c.u, pr = await rq(DB.transaction("pages").objectStore("pages").get(u));
   const title = (pr && pr.t) || c.t || dailyTitle(dayDate(u));
   const n = mkNode({uid:u, g:u, isPage:true, isDay:true, title, loc:true, lazy:true, loaded:false, _open:true});
+  n.dayOpen = u === dailyUid();                      // الأيام مطويّة، واليوم الحاضر منشور
   await lLoadKids(n); budget = 60; await autoOpen(n.kids, 0, null);
   n.missing = !pr && !n.kids.length;
   return n;
@@ -2491,15 +2493,26 @@ function dfEdgesM(){                                 // طرفا التدفّق
   pTree.insertBefore(mk2("dfTopM", DFM.endUp ? "— ليس قبل هذا شيء —" : "▲ أيامٌ آتية", true, DFM.endUp), pTree.firstChild);
   pTree.appendChild(mk2("dfBotM", DFM.endDn ? "— انتهت الأيام —" : "▼ أيامٌ أقدم", false, DFM.endDn));
 }
-function dayEl(n){                                   // عنوان اليوم: يُنقر فيُفتح صفحةً
-  const b = el("div", "blk day"); b._n = n; b.dataset.u = n.uid;
-  const row = el("div", "row dayh"), t = el("div", "dayt");
+function dayEl(n){                                   // عنوان اليوم: السهم يطويه وينشره، ونقر التاريخ يفتحه صفحةً
+  const b = el("div", "blk day" + (n.dayOpen ? "" : " dcol")); b._n = n; b.dataset.u = n.uid;
+  const row = el("div", "row dayh"), tg = el("span", "dtg"), t = el("div", "dayt");
+  tg.textContent = n.dayOpen ? "▾" : "◂";
   t.dir = "rtl"; t.textContent = dayLabel(n.uid);
-  row.appendChild(t);
+  row.append(tg, t);
   const k = el("div", "kids"); b.append(row, k);
+  if (n.dayOpen) dayFill(k, n); else k.hidden = true;
+  return b;
+}
+function dayFill(k, n){
+  if (k._dn) return; k._dn = true;
   fillKids(k, n);
   if (!n.kids.length){ const e = el("div", "dempty"); e.textContent = "اكتب في هذا اليوم…"; k.appendChild(e); }
-  return b;
+  resolveRefs(k);
+}
+function dayFold(b, open){                           // طيّ يومٍ أو نشره في موضعه
+  const n = b._n, k = b.querySelector(":scope > .kids"); if (!!n.dayOpen === open) return;
+  n.dayOpen = open; b.classList.toggle("dcol", !open); b.querySelector(":scope > .row > .dtg").textContent = open ? "▾" : "◂";
+  if (open) dayFill(k, n); k.hidden = !open;
 }
 function dfScrollM(){                                // التدفّق عند الطرفين
   const c = CUR; if (!c || c.kind !== "daily" || DFM.loading || ROUTE.name !== "page") return;
@@ -2509,11 +2522,12 @@ function dfScrollM(){                                // التدفّق عند ا
 }
 function dfToM(u, flash){
   const b = pTree.querySelector('.blk.day[data-u="' + u + '"]'); if (!b) return;
+  dayFold(b, true);                                  // اليوم المقصود يُنشر
   pBody.scrollTop += b.getBoundingClientRect().top - pBody.getBoundingClientRect().top - 6;
   if (flash){ b.classList.add("dayhit"); setTimeout(() => b.classList.remove("dayhit"), 1200); }
 }
 async function dayWrite(n){                          // أول كتابة في يوم فارغ
-  await liveClose(); const m = draftAt(n, 0, ""); drawTree(); await liveOpen(m, 0);
+  await liveClose(); n.dayOpen = true; const m = draftAt(n, 0, ""); drawTree(); await liveOpen(m, 0);
 }
 async function dfGoM(dt){                            // اذهب إلى يوم
   const u = dailyUid(dt), c = CUR;
@@ -2830,6 +2844,8 @@ async function resolveRefs(root){
 /* ---- اللمس: رابط، نقطة الطي، تحديد كتلة ---- */
 pBody.addEventListener("click", e => {
   if (e.target.closest("textarea") || e.target.closest(".more")) return;
+  const dt = e.target.closest(".row.dayh > .dtg");   // سهم اليوم: طيّ ونشر
+  if (dt){ const db = dt.closest(".blk.day"); liveClose().then(() => dayFold(db, !db._n.dayOpen)); return; }
   const dh = e.target.closest(".row.dayh");          // عنوان اليوم: يفتحه صفحةً
   if (dh){ const dn = dh.parentElement._n; liveClose().then(() => go(pageHash(dn.title))); return; }
   const de = e.target.closest(".dempty");

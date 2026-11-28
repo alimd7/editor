@@ -255,14 +255,17 @@ body.docview #btnHdr{display:none}
 #rpCrumb a:hover{text-decoration:underline}
 #rpCrumb .sep{opacity:.6}
 #rpHead{position:relative}
-#rpDay{position:absolute;inset-inline-start:0;top:6px;font-size:.92em;padding:3px 9px}
-#dpop{position:absolute;inset-inline-start:0;top:42px;z-index:40;background:var(--card,var(--bg));border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 8px 28px #0006;min-width:260px}
+#rpDay{position:absolute;inset-inline-end:0;top:6px;font-size:1.25em;line-height:1;padding:5px 8px}
+#dpop{position:absolute;inset-inline-end:0;top:46px;z-index:40;background:var(--card,var(--bg));border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 8px 28px #0006;min-width:260px}
 #dpop .dqr{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 #dpop .dqr button{font-size:.92em;padding:3px 9px}
 #dpop .dqc{display:flex;align-items:center;gap:8px;font-size:.92em;color:var(--muted)}
 #dpop .dqc input{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit}
-.block.day > .row.dayh{margin:14px 0 2px;padding:0}
-.block.day > .row.dayh .dayt{font-weight:700;font-size:1.06em;color:var(--link);cursor:pointer;border-bottom:1px solid var(--line);padding-bottom:3px;unicode-bidi:plaintext}
+.block.day > .row.dayh{margin:14px 0 2px;padding:0;display:flex;align-items:baseline;gap:6px;border-bottom:1px solid var(--line)}
+.block.day.dcol > .row.dayh{margin:6px 0 0}
+.block.day .dtg{cursor:pointer;color:var(--muted);width:1.1em;text-align:center;user-select:none;flex:none}
+.rpi.dly .pic{margin-inline-end:8px}
+.block.day > .row.dayh .dayt{font-weight:700;font-size:1.06em;color:var(--link);cursor:pointer;padding-bottom:3px;unicode-bidi:plaintext}
 .block.day > .row.dayh .dayt:hover{text-decoration:underline}
 .block.day{padding-bottom:6px}
 .block.day > .children{margin-inline-start:0;padding-inline-start:0}
@@ -1055,7 +1058,7 @@ function obsDir(t){
 function autosize(t){ if (t.id==="obsText") obsDir(t); t.style.height="0"; t.style.height = Math.max(26,t.scrollHeight)+"px"; }
 function startEdit(id, caret, caretEnd){
   if (id != null && ACTIVE === "page" && DOC && DOC.kind === "daily"){   // عنوان اليوم ليس كتلة: انزل إلى أول كتلة فيه
-    const L = loc(id); if (L && L.node.dayU){ const c = L.node.children[0]; if (!c) return; id = c.id; caret = caretEnd = 0; } }
+    const L = loc(id); if (L && L.node.dayU){ const c = L.node.children[0]; if (!c) return; L.node.collapsed = false; id = c.id; caret = caretEnd = 0; } }
   if (isOb() && id != null){ const r = normalizeObs(id, caret); if (r[0]!==id || r[1]!==caret){ id = r[0]; caret = r[1]; caretEnd = caret; } }
   editingId = id; pendingCaret = caret; pendingCaretEnd = caretEnd ?? caret; render(); }
 function onBlur(n,t){
@@ -3669,7 +3672,7 @@ const pins = g => { const a = pinsAll()[g]; return Array.isArray(a) ? a : []; };
 function pinToggle(g, t){ const all = pinsAll(), a = pins(g), k = a.indexOf(t); if (k >= 0) a.splice(k, 1); else a.push(t); all[g] = a; store.set("rq-pins", JSON.stringify(all)); return k < 0; }
 const recentsD = g => jget("rq-recent:" + g, []);
 function recentPush(g, t){ const r = recentsD(g).filter(x => x !== t); r.unshift(t); store.set("rq-recent:" + g, JSON.stringify(r.slice(0, 12))); }
-const DOC_HTML = '<div id="rpHead"><div id="rpCrumb" hidden></div><div id="rpTitle" class="bigt"></div><button id="rpDay" class="ghost" hidden title="اختر يوماً">\u{1F4C5} اذهب إلى يوم\u2026</button></div>' +
+const DOC_HTML = '<div id="rpHead"><div id="rpCrumb" hidden></div><div id="rpTitle" class="bigt"></div><button id="rpDay" class="ghost" hidden title="اذهب إلى يوم" aria-label="اذهب إلى يوم">\u{1F4C5}</button></div>' +
   '<div id="rpEmpty" class="hint">ابحث في الأعلى لفتح صفحة أو كتلة.</div><div id="outline2"></div><div id="rpMore" class="hint" hidden></div><div id="rpRefs"></div>';
 function newDocEl(){
   const d = el("div"); d.id = "rpDoc"; d.innerHTML = DOC_HTML; const q = x => d.querySelector(x);
@@ -4602,9 +4605,9 @@ function rpDraw(){
   }, 130);
 }
 function dailyRow(it, k, cap){                       // مدخل اليوميات في أعلى القائمة
-  const d = el("div", "rpi" + (k === RP.sel ? " sel" : ""));
+  const d = el("div", "rpi dly" + (k === RP.sel ? " sel" : ""));
   d.innerHTML = '<span class="pic">\u{1F4C5}</span><span class="tt"></span>';
-  d.children[1].textContent = "اليوميات — الأيام التي فيها كتابة، واليوم";
+  d.children[1].textContent = "اليوميات";
   if (cap){ const sm = el("small", "gl"); sm.textContent = glabel(it.g); d.appendChild(sm); }
   d.onmousedown = e => { e.preventDefault(); RP.sel = k; rpPick(k); };
   return d;
@@ -4979,6 +4982,7 @@ async function dayLoad(c, owner){                    // يوم واحد: وثي�
   const title = (pg && pg.t) || c.t || dailyTitle(dayDate(u));
   const doc = {kind:"page", title, pageUid:u, rootUid:u, base:0, snap, missing:!pg && !cnt, daily:true, owner};
   const n = mk(dayLabel(u)); n.dayU = u; n.children = kids.length ? kids : [mk("")];
+  n.collapsed = u !== dayUid(new Date());            // الأيام مطويّة، واليوم الحاضر منشور
   return {uid:u, title, ms:dayMs(u), doc, node:n};
 }
 function dfPatchHist(nodes, up){                     // الأيام المحمَّلة تُضاف إلى لقطات التراجع، فلا تختفي بالتراجع
@@ -5023,6 +5027,7 @@ async function dfMore(up, want){                     // مزيد من الأيا
 }
 function dfTo(u, flash){                             // ضع الشاشة على يوم بعينه
   const n = dfNode(u); if (!n) return;
+  if (n.collapsed){ n.collapsed = false; render(); }   // اليوم المقصود يُنشر
   const b = document.querySelector('.block[data-id="' + n.id + '"]'); if (!b) return;
   b.scrollIntoView({block:"start"}); dfScBy(-56);
   if (flash){ b.classList.add("dayhit"); setTimeout(() => b.classList.remove("dayhit"), 1200); }
@@ -5053,16 +5058,25 @@ function dfScroll(){                                 // تدفّق: اقتراب
   if (b && !DF.endDn && b.getBoundingClientRect().top < innerHeight + 300){ dfMore(false, 6); return; }
   if (t && !DF.endUp && t.getBoundingClientRect().bottom > -200) dfMore(true, 6);
 }
-function renderDay(n){                               // عنوان اليوم: يُنقر فيُفتح صفحةً، ولا يُحرَّر
-  const b = el("div", "block day"); b.dataset.id = n.id;
-  const row = el("div", "row dayh"), t = el("div", "dayt");
+function renderDay(n){                               // عنوان اليوم: السهم يطويه وينشره، ونقر التاريخ يفتحه صفحةً
+  const b = el("div", "block day" + (n.collapsed ? " dcol" : "")); b.dataset.id = n.id;
+  const row = el("div", "row dayh"), tg = el("span", "dtg"), t = el("div", "dayt");
+  tg.textContent = n.collapsed ? "◂" : "▾"; tg.title = n.collapsed ? "انشر هذا اليوم" : "اطوِ هذا اليوم";
+  tg.onmousedown = e => { e.preventDefault(); dfFold(n, !n.collapsed); };
   t.dir = "rtl"; t.textContent = n.text; t.title = "افتح هذا اليوم صفحةً";
   const e = dfEntry(n.dayU);
   t.onclick = () => { if (e) openDoc({kind:"page", title:e.title}); };
-  row.appendChild(t); b.appendChild(row);
+  row.append(tg, t); b.appendChild(row);
   if (!n.children.length) n.children.push(mk(""));
-  b.appendChild(renderList(n.children, false));
+  if (!n.collapsed) b.appendChild(renderList(n.children, false));
   return b;
+}
+function dfFold(n, col){                             // طيّ يومٍ أو نشره، والشاشة ثابتة على عنوانه
+  if (!!n.collapsed === col) return;
+  if (editingId != null && col && dayOwnerOf(loc(editingId) ? loc(editingId).node : null) === n){ editingId = null; closeSug(); }
+  const sel = '.block[data-id="' + n.id + '"]', b0 = document.querySelector(sel), y0 = b0 ? b0.getBoundingClientRect().top : 0;
+  n.collapsed = col; render();
+  const b1 = document.querySelector(sel); if (b1) dfScBy(b1.getBoundingClientRect().top - y0);
 }
 async function openDaily(spec, fromHistory){
   if (!TABS.cur || TABS.cur.kind !== "graph"){ await openInGraph(S.graph, {kind:"daily", anchor:spec && spec.anchor}); return; }
