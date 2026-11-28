@@ -106,6 +106,19 @@ a.pl .br{opacity:.35;font-size:.85em}
 a.ext{color:var(--link);text-decoration:underline;word-break:break-all}
 .bref{border-bottom:1px dashed var(--mut)}
 .pmsg{padding:28px 16px;text-align:center;color:var(--mut);font-size:15px}
+.blk.day{margin:0 0 6px}
+.blk.day>.row.dayh{display:block;margin:16px 0 4px;border-bottom:1px solid var(--line);padding-bottom:3px}
+.blk.day>.row.dayh .dayt{font-weight:700;color:var(--acc);font-size:1.02em;unicode-bidi:plaintext}
+.blk.day>.kids{margin-inline-start:0;padding-inline-start:0;border:0}
+.blk.day.dayhit>.row.dayh{background:var(--sel);border-radius:6px}
+.dempty{padding:6px 2px;color:var(--mut);font-size:.95em}
+.dfedge{text-align:center;color:var(--acc);padding:12px 0;font-size:.95em}
+.dfedge.done{color:var(--mut)}
+#dpop{position:fixed;inset-inline:10px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:30;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;box-shadow:0 8px 28px rgba(0,0,0,.3)}
+#dpop .dqr{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+#dpop .dqr button{padding:6px 12px;border:1px solid var(--line);border-radius:16px;color:var(--fg);font-size:15px}
+#dpop .dqc{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:15px}
+#dpop .dqc input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg)}
 .pmsg button{display:inline-block;margin-top:12px;padding:8px 18px;border:1px solid var(--line);border-radius:18px;color:var(--fg)}
 .refs{margin-top:22px;border-top:2px solid var(--line);padding-top:6px}
 .rh{display:flex;align-items:center;gap:8px;padding:8px 4px;font-size:14px;color:var(--mut);font-weight:600;user-select:none}
@@ -406,6 +419,7 @@ html,body{overscroll-behavior-x:none}
   <div id="pSel" hidden></div>
   <div id="hitNav" hidden><button data-h="-1" aria-label="السابق">‹</button><span></span><button data-h="1" aria-label="التالي">›</button></div>
   <button id="pAdd" class="fab" aria-label="اكتب في آخر الصفحة"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="pDay" class="fab" hidden aria-label="اذهب إلى يوم"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
 </div>
 
 <!-- ============ الإعدادات ============ -->
@@ -1467,6 +1481,7 @@ function parseHash(){
   if (h === "c") return {name:"home"};
   if (h === "v" || h === "vr") return {name:"voice", auto:h === "vr"};
   if (h === "set") return {name:"settings"};
+  if (h === "d" || h.startsWith("d=")) return {name:"page", kind:"daily", anchor:h.slice(2)};
   if (h.startsWith("p=")){ let t = h.slice(2); try { t = decodeURIComponent(t); } catch(e){} return {name:"page", kind:"page", title:t === "@today" ? dailyTitle() : t}; }
   if (h.startsWith("b=")){ const m = h.slice(2).split("&q="); let q = m[1] || ""; try { q = decodeURIComponent(q); } catch(e){}
     const parts = m[0].split("&"), words = parts.includes("m=2"), r = (parts.find(x => x.startsWith("r=")) || "").slice(2);
@@ -2038,6 +2053,13 @@ function pagesInfo(){
   if (!PAGES.length) return "لا قائمة صفحات بعد — حمّلها من الإعدادات";
   return "";
 }
+function dailyRow(){                                 // مدخل اليوميات في أعلى قائمة البحث
+  const d = el("div", "it sp"); d.dataset.d = "1";
+  d.appendChild(el("span", "pi", IC_PAGE));
+  const a = el("span", "t"); a.textContent = "اليوميات"; d.appendChild(a);
+  const b = el("span", "s"); b.textContent = "الأيام التي فيها كتابة، واليوم"; d.appendChild(b);
+  return d;
+}
 function pageRow(title, sub, data, special){
   const d = el("div", "it" + (special ? " sp" : "")); d.dataset.t = data == null ? title : data;
   const pt = d.dataset.t === "@today" ? {kind:"today", title:""} : {kind:"page", title:d.dataset.t};
@@ -2052,6 +2074,7 @@ function drawSearch(){
   box.innerHTML = ""; clearTimeout(sTimer); const seq = ++sSeq;
   if (!q){
     bb.innerHTML = "";
+    box.appendChild(dailyRow());
     box.appendChild(pageRow("اليوم", dailyTitle(), "@today", true));
     const pn = pins(RAW.roam.current);
     if (pn.length){ box.appendChild(el("div", "sec", "المثبتة")); pn.forEach(t => box.appendChild(pageRow(t))); }
@@ -2060,6 +2083,7 @@ function drawSearch(){
     return;
   }
   const res = findPages(q, 40);
+  if ("اليوميات".includes(q) || "daily".includes(q.toLowerCase())) box.appendChild(dailyRow());
   if ("اليوم".includes(q) || "today".includes(q.toLowerCase())) box.appendChild(pageRow("اليوم", dailyTitle(), "@today", true));
   res.forEach(t => box.appendChild(pageRow(t)));
   if (!res.some(t => norm(t) === norm(q))) box.appendChild(pageRow(q, "صفحة جديدة", null, true));
@@ -2359,10 +2383,13 @@ $("#pBox").addEventListener("click", e => { if (e.target.closest("#pTI,#pPin")) 
 function dotMark(){ const d = $("#pDot"); if (d) d.classList.toggle("warn", QUEUE.length > 0 || SYNC.running); }
 setInterval(dotMark, 1500);
 swipeable($("#sPages"), r => { if (r.dataset.t) draftAdjacent(r.dataset.t); });
+$("#pDay").onclick = () => dayPopM();
+$("#pBody").addEventListener("scroll", () => dfScrollM(), {passive:true});
 sq.addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); const f = $("#sPages .it") || $("#sBlocks .it"); if (f) f.click(); } });
 $("#sList").addEventListener("click", e => {
   const it = e.target.closest(".it"); if (!it || it._swiped) return;
   if (!it.dataset.u && e.target.closest(".dst")){ const t = it.dataset.t; destToggle(RAW.roam.current, t === "@today" ? {kind:"today", title:""} : {kind:"page", title:t}); drawSearch(); return; }
+  if (it.dataset.d){ go("d"); return; }
   if (it.dataset.u){ go("b=" + it.dataset.u + (SMODE === 2 ? "&m=2" : "") + "&q=" + encodeURIComponent($("#sBlocks")._q || sq.value.trim())); return; }
   const t = it.dataset.t;
   go(pageHash(t === "@today" ? dailyTitle() : t));
@@ -2378,6 +2405,171 @@ async function refreshPages(quiet){
 /* ============================================================
    شاشة العرض: صفحة بمراجعها، أو كتلة مع أبيها
    ============================================================ */
+/* ============================================================
+   اليوميات: تدفّق صفحات الأيام — الآتي صعوداً والماضي نزولاً، واليوم حاضرٌ دائماً
+   ============================================================ */
+const MONTHS_AR = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+const WDAYS_AR = ["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+const AD = s => String(s).replace(/\d/g, c => "٠١٢٣٤٥٦٧٨٩"[+c]);
+const DFM = {c:[], hi:0, lo:0, endUp:false, endDn:false, loading:false};
+function dayDate(u){
+  const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(u || ""); if (!m) return null;
+  const d = new Date(+m[3], +m[1] - 1, +m[2], 12, 0, 0, 0);
+  return (d.getMonth() + 1 === +m[1] && d.getDate() === +m[2]) ? d : null;
+}
+const dayMs = u => { const d = dayDate(u); return d ? d.getTime() : 0; };
+const today12 = () => { const d = new Date(); d.setHours(12, 0, 0, 0); return d; };
+const dayShift = k => { const d = today12(); d.setDate(d.getDate() + k); return d; };
+function dayLabel(u){
+  const d = dayDate(u); if (!d) return u;
+  const k = Math.round((d - today12()) / 86400000);
+  const rel = k === 0 ? "اليوم" : k === 1 ? "غداً" : k === 2 ? "بعد غدٍ" : k === -1 ? "أمس" : k === -2 ? "أول أمس" : "";
+  return WDAYS_AR[d.getDay()] + " " + AD(d.getDate()) + " " + MONTHS_AR[d.getMonth()] + " " + AD(d.getFullYear()) + (rel ? " · " + rel : "");
+}
+async function dayCandsM(){                          // كل صفحات الأيام في النسخة المحلية، من الأحدث
+  await openLocal();
+  const all = await rq(DB.transaction("pages").objectStore("pages").getAll()), out = [];
+  for (const p of all){ const d = dayDate(p.u); if (d) out.push({u:p.u, t:p.t, ms:d.getTime()}); }
+  out.sort((a, b) => b.ms - a.ms);
+  return out;
+}
+function dfSynM(u){                                  // أدخِل يوماً في القائمة إن لم يكن فيها
+  let i = DFM.c.findIndex(x => x.ms <= dayMs(u));
+  if (i >= 0 && DFM.c[i].u === u){ DFM.c[i].keep = true; return i; }
+  if (i < 0) i = DFM.c.length;
+  DFM.c.splice(i, 0, {u, t:dailyTitle(dayDate(u)), ms:dayMs(u), keep:true});
+  if (DFM.hi >= i) DFM.hi++;
+  if (DFM.lo >= i) DFM.lo++;
+  return i;
+}
+async function dayLoadM(c){                          // عقدة يوم: صفحةٌ بأولادها
+  await openLocal();
+  const u = c.u, pr = await rq(DB.transaction("pages").objectStore("pages").get(u));
+  const title = (pr && pr.t) || c.t || dailyTitle(dayDate(u));
+  const n = mkNode({uid:u, g:u, isPage:true, isDay:true, title, loc:true, lazy:true, loaded:false, _open:true});
+  await lLoadKids(n); budget = 60; await autoOpen(n.kids, 0, null);
+  n.missing = !pr && !n.kids.length;
+  return n;
+}
+async function dfMoreM(up, want){                    // مزيد من الأيام
+  const c = CUR; if (!c || c.kind !== "daily" || DFM.loading) return false;
+  if (up ? DFM.endUp : DFM.endDn) return false;
+  DFM.loading = true;
+  const keep = up ? pTree.querySelector(".blk.day") : null, y0 = keep ? keep.getBoundingClientRect().top : 0;
+  try {
+    const add = []; let n = want || 8;
+    while (n > 0){
+      const i = up ? DFM.hi - 1 : DFM.lo + 1;
+      if (i < 0){ DFM.endUp = true; break; }
+      if (i >= DFM.c.length){ DFM.endDn = true; break; }
+      if (up) DFM.hi = i; else DFM.lo = i;
+      const x = DFM.c[i];
+      const cnt = await rq(DB.transaction("tree").objectStore("tree").index("po").count(kidRange(x.u)));
+      if (!cnt && !x.keep) continue;                 // لا كتابة فيه: لا يُعرض
+      const d = await dayLoadM(x); if (CUR !== c) return false;
+      d.pn = c.root;
+      if (up) add.unshift(d); else add.push(d);
+      n--;
+    }
+    if (add.length){
+      c.root.kids = up ? add.concat(c.root.kids) : c.root.kids.concat(add);
+      c.root.kids.forEach((k, j) => k.order = j);
+      drawTree();
+      if (up && keep){ const nb = pTree.querySelector('.blk[data-u="' + keep.dataset.u + '"]');
+        if (nb) pBody.scrollTop += nb.getBoundingClientRect().top - y0; }
+    } else dfEdgesM();
+    return !!add.length;
+  } catch(e){ toast("تعذّر جلب الأيام: " + e.message, 3000); return false; }
+  finally { DFM.loading = false; }
+}
+function dfEdgesM(){                                 // طرفا التدفّق
+  for (const x of [["dfTopM", true], ["dfBotM", false]]){
+    const old = $("#" + x[0]); if (old) old.remove();
+  }
+  const mk2 = (id, txt, up, done) => { const b = el("div", "dfedge" + (done ? " done" : "")); b.id = id; b.textContent = txt;
+    if (!done) b.onclick = () => dfMoreM(up, 8); return b; };
+  pTree.insertBefore(mk2("dfTopM", DFM.endUp ? "— ليس قبل هذا شيء —" : "▲ أيامٌ آتية", true, DFM.endUp), pTree.firstChild);
+  pTree.appendChild(mk2("dfBotM", DFM.endDn ? "— انتهت الأيام —" : "▼ أيامٌ أقدم", false, DFM.endDn));
+}
+function dayEl(n){                                   // عنوان اليوم: يُنقر فيُفتح صفحةً
+  const b = el("div", "blk day"); b._n = n; b.dataset.u = n.uid;
+  const row = el("div", "row dayh"), t = el("div", "dayt");
+  t.dir = "rtl"; t.textContent = dayLabel(n.uid);
+  row.appendChild(t);
+  const k = el("div", "kids"); b.append(row, k);
+  fillKids(k, n);
+  if (!n.kids.length){ const e = el("div", "dempty"); e.textContent = "اكتب في هذا اليوم…"; k.appendChild(e); }
+  return b;
+}
+function dfScrollM(){                                // التدفّق عند الطرفين
+  const c = CUR; if (!c || c.kind !== "daily" || DFM.loading || ROUTE.name !== "page") return;
+  const t = $("#dfTopM"), b = $("#dfBotM");
+  if (b && !DFM.endDn && b.getBoundingClientRect().top < innerHeight + 300){ dfMoreM(false, 5); return; }
+  if (t && !DFM.endUp && t.getBoundingClientRect().bottom > -150) dfMoreM(true, 5);
+}
+function dfToM(u, flash){
+  const b = pTree.querySelector('.blk.day[data-u="' + u + '"]'); if (!b) return;
+  pBody.scrollTop += b.getBoundingClientRect().top - pBody.getBoundingClientRect().top - 6;
+  if (flash){ b.classList.add("dayhit"); setTimeout(() => b.classList.remove("dayhit"), 1200); }
+}
+async function dayWrite(n){                          // أول كتابة في يوم فارغ
+  await liveClose(); const m = draftAt(n, 0, ""); drawTree(); await liveOpen(m, 0);
+}
+async function dfGoM(dt){                            // اذهب إلى يوم
+  const u = dailyUid(dt), c = CUR;
+  if (!c || c.kind !== "daily"){ go("d=" + u); return; }
+  if (pTree.querySelector('.blk.day[data-u="' + u + '"]')){ dfToM(u, true); return; }
+  const days = c.root.kids, top = days[0], bot = days[days.length - 1], ms = dayMs(u);
+  if (!top || !bot || ms > dayMs(top.uid) || ms < dayMs(bot.uid)){ await enterDaily(u, true); return; }
+  const i = dfSynM(u), d = await dayLoadM(DFM.c[i]); if (CUR !== c) return;
+  d.pn = c.root;
+  let k = days.findIndex(x => dayMs(x.uid) < ms); if (k < 0) k = days.length;
+  days.splice(k, 0, d); days.forEach((x, j) => x.order = j);
+  drawTree(); dfToM(u, true);
+}
+async function enterDaily(anchor, force){
+  const key = cacheKey("@اليوميات"); let c = pageCache.get(key);
+  $("#pTitle").className = "ptitle"; $("#pTitle").textContent = "اليوميات"; $("#pTitle").onclick = null;
+  $("#pAdd").hidden = true; $("#pDay").hidden = false;
+  if (!LOC){ CUR = null; pTree.innerHTML = ""; pRefs.innerHTML = "";
+    pTree.appendChild(el("div", "pmsg", "اليوميات تحتاج نسخة الغراف في الجهاز.<br>حمّلها من الإعدادات."));
+    return; }
+  const want = anchor || dailyUid();
+  if (c && !c.stale && !force && !anchor){ CUR = c; drawTree(); pBody.scrollTop = c.scroll || 0; return; }
+  CUR = c = {kind:"daily", title:"اليوميات", root:null, refs:null, scroll:0, stale:false, missing:false};
+  pageCache.set(key, c);
+  ROOTHL.set("", pBody, false);
+  pTree.innerHTML = '<div class="pmsg">يجمع الأيام…</div>'; pRefs.innerHTML = "";
+  try {
+    DFM.c = await dayCandsM(); DFM.endUp = DFM.endDn = false; DFM.loading = false; DFM.hi = DFM.lo = 0;
+    dfSynM(dailyUid());
+    const ai = dfSynM(want); DFM.hi = DFM.lo = ai;
+    const root = mkNode({isPage:true, loc:true, uid:"", loaded:true});
+    c.root = root;
+    const d = await dayLoadM(DFM.c[ai]); if (CUR !== c) return;
+    d.pn = root; root.kids = [d];
+    drawTree();
+    await dfMoreM(false, 8); if (CUR !== c) return;
+    await dfMoreM(true, 5); if (CUR !== c) return;
+    dfToM(want);
+  } catch(e){ pTree.innerHTML = ""; pTree.appendChild(el("div", "pmsg", "تعذّر: " + esc(e.message))); }
+}
+function dayPopM(){                                  // زر اليوم: خيارات جاهزة وتقويم
+  const old = $("#dpop"); if (old){ old.remove(); return; }
+  const box = el("div"); box.id = "dpop";
+  const row = el("div", "dqr");
+  for (const [t, k] of [["اليوم", 0], ["غداً", 1], ["بعد غدٍ", 2], ["أمس", -1], ["أول أمس", -2], ["بعد أسبوع", 7], ["قبل أسبوع", -7]]){
+    const b = el("button"); b.textContent = t; b.onclick = () => { box.remove(); dfGoM(dayShift(k)); }; row.appendChild(b); }
+  const cal = el("div", "dqc"), lb = el("label"), inp = el("input");
+  lb.textContent = "تقويم:"; inp.type = "date"; inp.valueAsDate = today12();
+  inp.onchange = () => { const v = inp.value; if (!v) return; const m = v.split("-");
+    box.remove(); dfGoM(new Date(+m[0], +m[1] - 1, +m[2], 12)); };
+  cal.append(lb, inp); box.append(row, cal);
+  document.body.appendChild(box);
+  setTimeout(() => { const off = e => { if (!box.contains(e.target) && !e.target.closest("#pDay")){ box.remove(); document.removeEventListener("pointerdown", off, true); } };
+    document.addEventListener("pointerdown", off, true); }, 0);
+}
+
 const pageCache = new Map();
 const cacheKey = t => (G() ? G().name : "") + "|" + t;
 let CUR = null, viewSeq = 0, SEL = null, budget = 0;
@@ -2403,6 +2595,7 @@ function setBul(b){
   if (tg){ tg.classList.toggle("has", hk); tg.classList.toggle("open", hk && !!n._open); }
 }
 function blkEl(n){
+  if (n.isDay) return dayEl(n);
   const b = el("div", "blk"); b._n = n; b.dataset.u = n.uid;
   const row = el("div", "row" + (PEND.has(n.uid) ? " unsent" : "")), bul = el("span", "bul");
   const txt = el("div", "txt" + (n.h ? " h"+Math.min(3, n.h) : "")); txt.dir = "rtl"; txt.innerHTML = inl(n.s) || "&#8203;";
@@ -2430,6 +2623,7 @@ async function toggleBlk(b){
 function drawTree(){
   const c = CUR; pTree.innerHTML = ""; pTree._r = 0;
   if (!c.root) return;
+  if (c.kind === "daily"){ fillKids(pTree, c.root); dfEdgesM(); resolveRefs(pTree); return; }
   if (c.missing) pTree.appendChild(el("div", "pmsg", "هذه الصفحة غير موجودة بعد في الغراف.<br>اضغط ＋ لتكتب فيها فتُنشأ."));
   else if (!c.root.kids.length) pTree.appendChild(el("div", "pmsg", "الصفحة فارغة."));
   fillKids(pTree, c.root); resolveRefs(pTree);
@@ -2457,6 +2651,8 @@ function fillRefs(body, r){
 }
 function enterView(){
   $("#pAdd").hidden = ROUTE.kind !== "page"; pinMark();
+  $("#pDay").hidden = ROUTE.kind !== "daily";
+  if (ROUTE.kind === "daily") return enterDaily(ROUTE.anchor);
   if (ROUTE.kind === "block") return enterBlock(ROUTE.uid, ROUTE.q, ROUTE.r);
   return enterPage(ROUTE.title);
 }
@@ -2634,6 +2830,10 @@ async function resolveRefs(root){
 /* ---- اللمس: رابط، نقطة الطي، تحديد كتلة ---- */
 pBody.addEventListener("click", e => {
   if (e.target.closest("textarea") || e.target.closest(".more")) return;
+  const dh = e.target.closest(".row.dayh");          // عنوان اليوم: يفتحه صفحةً
+  if (dh){ const dn = dh.parentElement._n; liveClose().then(() => go(pageHash(dn.title))); return; }
+  const de = e.target.closest(".dempty");
+  if (de){ const db = de.closest(".blk.day"); if (db) dayWrite(db._n); return; }
   const a = e.target.closest("a.pl");
   if (a){ e.preventDefault(); liveClose().then(() => go(pageHash(a.dataset.p))); return; }
   if (e.target.closest("a.ext")) return;
@@ -2680,7 +2880,9 @@ async function pageReload(){                         // السحب إلى أسف
   if (!CUR) return;
   await liveClose();
   if (LOC && navigator.onLine && !SYNC.running){ toast("يزامن الصفحة…", 1500); const ok = await syncGraph(false, CUR.root && CUR.root.uid || null); if (!ok) toast(SYNC.msg, 4000); }
-  if (CUR.kind === "page"){ CUR.stale = true; pageCache.set(cacheKey(CUR.title), CUR); loadPage(CUR, false); } else { BCACHE.clear(); route(); }
+  if (CUR.kind === "page"){ CUR.stale = true; pageCache.set(cacheKey(CUR.title), CUR); loadPage(CUR, false); }
+  else if (CUR.kind === "daily"){ CUR.stale = true; enterDaily(null, true); }
+  else { BCACHE.clear(); route(); }
 }
 async function foldAll(open, refs){                  // طيّ الكل أو نشره (في الصفحة، أو في المراجع المرتبطة وحدها)
   if (!CUR) return; await liveClose();
@@ -2959,6 +3161,9 @@ function draftAt(pn, order, text){                   // كتلة جديدة لم
 function dropDraft(n){ const pn = n.pn; if (!pn) return; const i = pn.kids.indexOf(n); if (i >= 0) pn.kids.splice(i, 1); pn.kids.forEach(k => { if (k.order > n.order) k.order--; }); }
 async function createNode(n){
   const pn = n.pn; if (pn.isPage && !pn.uid) await ensureRoot();
+  if (pn.isDay && pn.missing){                       // يوم لم تُنشأ صفحته بعد: تُنشأ عند أول كتابة
+    pn.missing = false; enqueue({action:"create-page", page:{title:pn.title, uid:pn.uid}}, []); addPageTitle(pn.title);
+    if (LOC){ try { await lPutPage(pn.uid, pn.title); } catch(e){} } }
   n.parent = pn.uid; n.g = pn.isPage ? pn.uid : pn.g; n.draft = false;
   const hm = n.s.match(HEAD_RE), str = hm ? hm[2] : n.s, h = hm ? hm[1].length : 0; n.s = str; n.h = h;
   if (LOC){ try { await openLocal(); await lShift(pn.uid, n.order, 1); const r = {u:n.uid, s:str, p:pn.uid, g:n.g, o:n.order}; if (h) r.h = h; await lPutRecs([r]); } catch(e){} }
