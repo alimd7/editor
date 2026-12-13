@@ -567,7 +567,7 @@ function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("sh
 /* ============================================================
    الحالة
    ============================================================ */
-const DEFAULT_GRAPH = () => ({name:"Qamos", token:"", saveToken:false, header:true, tpl:CONFIG.headerTemplate, pageMode:"today", lastPage:{kind:"today",title:""}});
+const DEFAULT_GRAPH = () => ({name:"Qamos", token:"", saveToken:true, header:true, tpl:CONFIG.headerTemplate, pageMode:"today", lastPage:{kind:"today",title:""}});
 const CFG = {
   dest:"roam", dir:"rtl", wide:false,
   roam:{current:"Qamos", graphs:[DEFAULT_GRAPH()]},
@@ -593,6 +593,7 @@ function loadState(){
       CFG.dir = o.dir==="auto" ? "auto" : "rtl"; CFG.wide = !!o.wide;
       if (o.roam && Array.isArray(o.roam.graphs) && o.roam.graphs.length){
         CFG.roam.graphs = o.roam.graphs.map(g => Object.assign(DEFAULT_GRAPH(), g));
+        CFG.roam.graphs.forEach(g => { if (!g.token) g.saveToken = true; });   // غرافٌ بلا رمز محفوظ: احفظه حين يُكتب (كان الغراف الافتراضي لا يحفظه فيضيع)
         CFG.roam.current = o.roam.current;
       }
       if (o.obs) Object.assign(CFG.obs, o.obs);
@@ -2327,14 +2328,18 @@ function renderSettings0(){
 const defGraph = () => { const d = store.get("rq-defgraph"); return CFG.roam.graphs.some(x => x.name === d) ? d : (CFG.roam.graphs[0] || {}).name || ""; };
 function locBox(name){                               // النسخة المحلية لهذا الغراف: تحميلها ومزامنتها وحذفها واستيرادها
   const w = h("div", {class:"locbox"}), msg = h("div", {class:"hint"}), row = h("div", {class:"srow"});
+  const advRow = h("div", {class:"srow"}), adv = h("details", {}, h("summary", {class:"hint", style:"cursor:pointer"}, "متقدّم"), advRow);   // أدوات الإنقاذ والتشخيص، مطويّة
   const draw = () => {
-    msg.textContent = ""; row.innerHTML = "";
+    msg.textContent = ""; row.innerHTML = ""; advRow.innerHTML = ""; adv.hidden = true;
     const loc = RQ.isLocal(name), cur = S.graph === name, run = RQ.SYNC.running && cur;
     const at = +store.get("rqm-syncAt:" + name) || 0;
     msg.textContent = run ? RQ.SYNC.msg : loc ? ("نسخة محلية على هذا الجهاز" + (at ? " · آخر مزامنة: " + new Date(at).toLocaleString("ar-EG") : "")) : "لا نسخة محلية. التحميل يتيح البحث والفتح بلا إنترنت.";
     if (loc && !run && PERSIST && PERSIST.state) msg.textContent += PERSIST.state === "yes" ? " · الحفظ دائم ✓" : PERSIST.state === "no" ? " · ⚠ الحفظ غير مضمون: قد يمسحها المتصفح" : "";
+    if (run) msg.textContent = (RQ.SYNC.msg || "يزامن…") + " · " + AR(Math.round((Date.now() - (RQ.SYNC.t0 || Date.now())) / 1000)) + " ث";   // المرحلة الجارية وعدّاد الثواني
+    { const gg = CFG.roam.graphs.find(x => x.name === name); if (gg && !gg.token) msg.textContent += " · ⚠ لا رمز لهذا الغراف، فلن يُزامَن — أضفه من «تعديل»"; }
     const btn = (t, fn, cls) => { const b = h("button", {class:"ghost" + (cls ? " " + cls : ""), onclick:fn}, t); row.appendChild(b); return b; };
-    if (run){ btn("إيقاف", () => { RQ.SYNC.stop = true; }, "danger"); return; }
+    if (run){ btn("إيقاف", () => { RQ.SYNC.stop = true; msg.textContent = "يتوقف…"; }, "danger"); setTimeout(() => { if (w.isConnected) draw(); }, 1000); return; }
+    const abtn = (t, fn) => { adv.hidden = false; advRow.appendChild(h("button", {class:"ghost", onclick:fn}, t)); };
     const withGraph = async fn => {                  // المحرك يعمل على غراف واحد: حوّله مؤقتاً ثم أعِده
       const back = S.graph; if (back !== name) setGraph(name);
       try { await fn(); } finally { if (back !== name && CFG.roam.graphs.some(x => x.name === back)) setGraph(back); draw(); rpSyncUI(); }
@@ -2346,15 +2351,14 @@ function locBox(name){                               // النسخة المحل�
     else {
       btn("مزامنة الآن", () => go(false)); btn("مزامنة كاملة", () => go(true));
       if (PERSIST.state !== "yes") btn("اطلب الحفظ الدائم", () => persistCheck(true).then(draw));
-      btn("إعادة بناء صفحةً صفحة", () => withGraph(() => RQ.rebuildPages()));
-      btn("جلب التواريخ", () => withGraph(() => RQ.fillTimes()));
       btn("استورد نسخة…", () => BK.restore(name).then(draw));
-      btn("تشخيص", () => withGraph(async () => { const t = await RQ.diagnose(); const a = h("textarea", {readonly:true, style:"width:100%;height:150px;direction:ltr;font-size:11px"}); a.value = t; w.appendChild(a); }));
+      abtn("إعادة بناء صفحةً صفحة", () => withGraph(() => RQ.rebuildPages()));
+      abtn("تشخيص", () => withGraph(async () => { const t = await RQ.diagnose(); const a = h("textarea", {readonly:true, style:"width:100%;height:150px;direction:ltr;font-size:11px"}); a.value = t; w.appendChild(a); }));
       const d = btn("حذف النسخة", () => { if (d.dataset.arm !== "1"){ d.dataset.arm = "1"; d.textContent = "اضغط ثانية للتأكيد"; setTimeout(() => { d.dataset.arm = ""; d.textContent = "حذف النسخة"; }, 2500); return; }
         withGraph(async () => { closeDoc(); await RQ.dropLocal(); RQ.SYNC.msg = ""; }); }, "danger");
     }
   };
-  draw(); w.append(msg, row); return w;
+  draw(); w.append(msg, row, adv); return w;
 }
 function graphForm(gname){
   const isNew = gname==="__new__";
@@ -2370,11 +2374,6 @@ function graphForm(gname){
     oninput:e => { const v = e.target.value.trim(), k = nm.value.trim() || g.name; if (!k) return; if (v) GLAB[k] = v; else delete GLAB[k]; store.set("rq-glabels", JSON.stringify(GLAB)); tabsDraw(); barMark(); }});
   const out = h("pre", {class:"tout", dir:"ltr"});
   const pages = h("span", {class:"hint"}, store.get("rq-pages:"+(g.name||"")) ? "" : "");
-  const fileIn = h("input", {type:"file", accept:".txt,text/plain", hidden:true, onchange:e => {
-    const f = e.target.files[0]; if (!f) return; const r = new FileReader();
-    r.onload = () => { const lines = String(r.result).replace(/^﻿/,"").split(/\r?\n/).filter(Boolean);
-      store.set("rq-pages:"+nm.value.trim(), lines.join("\n")); if (nm.value.trim()===S.graph) loadPages(); out.textContent = "حُمّلت "+lines.length+" صفحة من الملف"; };
-    r.readAsText(f, "utf-8"); }});
   return h("div", {class:"gform"},
     h("label", {}, "الاسم:", nm), h("label", {}, "الرمز:", tk), h("label", {}, "اسم التبويب:", lb),
     h("label", {}, sv, "حفظ الرمز على هذا الجهاز (بنص صريح في المتصفح)"),
@@ -2383,20 +2382,13 @@ function graphForm(gname){
     h("label", {}, "الصفحة الافتراضية:", md),
     isNew ? "" : locBox(g.name),
     h("div", {class:"srow"},
-      h("button", {class:"ghost", style:"border:1px solid var(--line)", onclick:async () => {
-        const name = nm.value.trim(), token = tk.value.trim(); if (!name || !token){ out.textContent = "اكتب الاسم والرمز أولاً"; return; }
-        out.textContent = "جارٍ الاختبار…";
-        try { const r = await roamFetch(name, token, "q", {query:"[:find (count ?e) . :where [?e :node/title]]"}); out.textContent = (r.ok ? "نجح الاتصال\n" : "رفض Roam الطلب\n")+"status "+r.status+"\n"+r.text.slice(0,200); }
-        catch(e){ out.textContent = "فشل الاتصال: "+e.message; }
-      }}, "اختبار الاتصال"),
-      h("button", {class:"ghost", style:"border:1px solid var(--line)", onclick:async () => {
+      (!isNew && RQ.isLocal(g.name)) ? "" : h("button", {class:"ghost", style:"border:1px solid var(--line)", onclick:async () => {   // للغراف بلا نسخة محلية؛ وإلا فالمزامنة تجلب الأسماء
         const name = nm.value.trim(), token = tk.value.trim(); if (!name || !token){ out.textContent = "اكتب الاسم والرمز أولاً"; return; }
         out.textContent = "جارٍ جلب أسماء الصفحات…";
         try { const list = await fetchRoamPages(name, token); const ok = store.set("rq-pages:"+name, list.join("\n"));
           if (name===S.graph) loadPages(); out.textContent = "جُلبت "+list.length+" صفحة"+(ok ? "" : " (لم تُحفظ: المساحة ممتلئة)"); }
         catch(e){ out.textContent = "تعذّر الجلب: "+e.message; }
-      }}, "تحديث قائمة الصفحات من Roam"),
-      h("button", {class:"ghost", style:"border:1px solid var(--line)", onclick:() => fileIn.click()}, "من ملف .txt"), fileIn),
+      }}, "تحديث قائمة الصفحات من Roam")),
     out,
     h("div", {class:"srow"},
       h("button", {class:"send", onclick:() => {
@@ -2408,6 +2400,10 @@ function graphForm(gname){
         else { const t = CFG.roam.graphs.find(x => x.name===gname); if (CFG.roam.current===gname) CFG.roam.current = name; Object.assign(t, nv);
           if (gname!==name){ const p = store.get("rq-pages:"+gname); if (p){ store.set("rq-pages:"+name, p); } } }
         editingGraph = null; graphChanged(old); renderSettings(); toast("حُفظ الغراف");
+        if (!nv.token) toast("حُفظ الغراف بلا رمز، فلن يُزامَن", 5000);
+        else roamFetch(name, nv.token, "q", {query:"[:find (count ?e) . :where [?e :node/title]]"})   // يُختبر الرمز عند الحفظ
+          .then(r => toast(r.ok ? "حُفظ الغراف، والرمز يعمل ✓" : "حُفظ الغراف، لكن Roam رفض الرمز (" + r.status + ") — تحقّق من الاسم والرمز", r.ok ? 3000 : 8000))
+          .catch(e => toast("حُفظ الغراف، وتعذّر اختبار الرمز: " + e.message, 6000));
       }}, "حفظ"),
       h("button", {class:"ghost", onclick:() => { editingGraph = null; renderSettings(); }}, "إلغاء")));
 }
@@ -3287,6 +3283,13 @@ async function rootOfBlock(uid){
 /* ---- التنزيل والمزامنة ---- */
 const SYNC = {running:false, stop:false, msg:""};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// «إيقاف» يعمل في الحال: في الانتظار وفي أثناء طلبٍ طويل (يُترك الطلب ولا يُنتظر)
+const STOPPED = "أُوقف — يُستأنف من حيث توقف عند المزامنة التالية";
+async function nap(ms){ const end = Date.now() + ms; while (Date.now() < end){ if (SYNC.stop) throw new Error(STOPPED); await sleep(Math.min(300, end - Date.now())); } }
+function stoppable(pr){ return new Promise((res, rej) => { let done = false; const fin = () => { done = true; clearInterval(iv); };
+  const iv = setInterval(() => { if (!done && SYNC.stop){ fin(); rej(new Error(STOPPED)); } }, 300);
+  pr.then(v => { if (!done){ fin(); res(v); } }, e => { if (!done){ fin(); rej(e); } }); }); }
+const BUSY_MSG = "تجري مزامنة بالفعل — انتظر انتهاءها أو اضغط «إيقاف» في الإعدادات";
 function syncMsg(m){ SYNC.msg = m; const e = $("#syncMsg"); if (e) e.textContent = m; }
 const Q_PAGES = "[:find ?u ?t :where [?p :node/title ?t] [?p :block/uid ?u]]";
 const Q_TITLES = "[:find ?u ?t :in $ [?u ...] :where [?p :block/uid ?u] [?p :node/title ?t]]";
@@ -3297,15 +3300,15 @@ const Q_CHANGED = "[:find ?u :in $ ?since :where [?b :edit/time ?t] [(> ?t ?sinc
 const Q_BATCH = "[:find ?pu (pull ?b [:block/uid :block/string :block/order :block/heading :block/open :create/time :edit/time]) :in $ [?u ...] :where [?b :block/uid ?u] [?par :block/children ?b] [?par :block/uid ?pu]]";
 const Q_TIMES = "[:find ?u ?ct ?et :where [?b :block/uid ?u] [?b :create/time ?ct] [?b :edit/time ?et]]";
 async function syncGraph(full, scope){               // scope: معرّف صفحة لمزامنتها وحدها
-  const g = G(); if (!g || SYNC.running) return;
+  const g = G(); if (!g) return; if (SYNC.running){ toast(BUSY_MSG, 4000); return; }
   if (!g.token){ toast("أضف رمز الغراف أولاً"); return; }
-  SYNC.running = true; SYNC.stop = false; SYNC.changed = false; const t0 = Date.now(); let lastReq = 0, fetched = 0;
+  SYNC.running = true; SYNC.t0 = Date.now(); SYNC.stop = false; SYNC.changed = false; const t0 = Date.now(); let lastReq = 0, fetched = 0;
   const paced = async (q, args, timeout) => {                       // لا نتجاوز حدّ الطلبات في الدقيقة
     for (let tries = 0;; tries++){
-      const wait = 1300 - (Date.now() - lastReq); if (wait > 0) await sleep(wait); lastReq = Date.now();
-      let r; try { r = await roam("q", args ? {query:q, args} : {query:q}, {graph:g, soft:true, timeout:timeout || 120000}); }
-      catch(e){ if (tries >= 3) throw e; syncMsg("انقطاع، يعيد المحاولة…"); await sleep(4000); continue; }
-      if (r.status === 429){ if (tries >= 8) throw new Error("حدّ الطلبات — أعد لاحقاً، وسيُستأنف من حيث توقف"); syncMsg("حدّ الطلبات؛ ينتظر قليلاً…"); await sleep(20000); continue; }
+      const wait = 1300 - (Date.now() - lastReq); if (wait > 0) await nap(wait); lastReq = Date.now();
+      let r; try { r = await stoppable(roam("q", args ? {query:q, args} : {query:q}, {graph:g, soft:true, timeout:timeout || 120000})); }
+      catch(e){ if (SYNC.stop || tries >= 3) throw e; syncMsg("انقطاع، يعيد المحاولة…"); await nap(4000); continue; }
+      if (r.status === 429){ if (tries >= 8) throw new Error("حدّ الطلبات — أعد لاحقاً، وسيُستأنف من حيث توقف"); syncMsg("حدّ الطلبات؛ ينتظر قليلاً…"); await nap(20000); continue; }
       if (r.status === 401 || r.status === 403) throw new Error("الرمز غير صالح ("+r.status+")");
       return r;
     }
@@ -3443,16 +3446,16 @@ async function diagnose(){
 }
 const Q_PTREE = "[:find (pull ?p [:block/uid :block/string :block/order :block/heading :block/open :create/time :edit/time {:block/children ...}]) :in $ [?u ...] :where [?p :block/uid ?u]]";
 async function rebuildPages(){                       // إعادة بناء النسخة المحلية صفحةً صفحة: بلا الفهرس الكبير
-  const g = G(); if (!g || SYNC.running) return 0;
+  const g = G(); if (!g) return 0; if (SYNC.running){ toast(BUSY_MSG, 4000); return 0; }
   if (!g.token){ toast("أضف رمز الغراف أولاً"); return 0; }
   if (!navigator.onLine){ toast("لا اتصال"); return 0; }
-  SYNC.running = true; SYNC.stop = false; const t0 = Date.now(); let lastReq = 0;
+  SYNC.running = true; SYNC.t0 = Date.now(); SYNC.stop = false; const t0 = Date.now(); let lastReq = 0;
   const paced = async (q, args, timeout) => {
     for (let tries = 0;; tries++){
-      const wait = 1300 - (Date.now() - lastReq); if (wait > 0) await sleep(wait); lastReq = Date.now();
-      let r; try { r = await roam("q", args ? {query:q, args} : {query:q}, {graph:g, soft:true, timeout:timeout || 120000}); }
-      catch(e){ if (tries >= 3) throw e; syncMsg("انقطاع، يعيد المحاولة…"); await sleep(4000); continue; }
-      if (r.status === 429){ if (tries >= 8) throw new Error("حدّ الطلبات — أعد لاحقاً"); syncMsg("حدّ الطلبات؛ ينتظر قليلاً…"); await sleep(20000); continue; }
+      const wait = 1300 - (Date.now() - lastReq); if (wait > 0) await nap(wait); lastReq = Date.now();
+      let r; try { r = await stoppable(roam("q", args ? {query:q, args} : {query:q}, {graph:g, soft:true, timeout:timeout || 120000})); }
+      catch(e){ if (SYNC.stop || tries >= 3) throw e; syncMsg("انقطاع، يعيد المحاولة…"); await nap(4000); continue; }
+      if (r.status === 429){ if (tries >= 8) throw new Error("حدّ الطلبات — أعد لاحقاً"); syncMsg("حدّ الطلبات؛ ينتظر قليلاً…"); await nap(20000); continue; }
       if (r.status === 401 || r.status === 403) throw new Error("الرمز غير صالح ("+r.status+")");
       return r;
     }
@@ -3501,9 +3504,9 @@ async function rebuildPages(){                       // إعادة بناء ال
   finally { SYNC.running = false; SYNC.stop = false; hooks && hooks.onSync && hooks.onSync(); }
 }
 async function fillTimes(){                          // مرور واحد: يجلب تواريخ الإنشاء والتعديل وحدها (بلا نصوص)
-  const g = G(); if (!g || SYNC.running) return 0;
+  const g = G(); if (!g) return 0; if (SYNC.running){ toast(BUSY_MSG, 4000); return 0; }
   if (!g.token){ toast("أضف رمز الغراف أولاً"); return 0; }
-  await openLocal(); SYNC.running = true; syncMsg("يجلب التواريخ…");
+  await openLocal(); SYNC.running = true; SYNC.t0 = Date.now(); syncMsg("يجلب التواريخ…");
   try {
     const r = await roam("q", {query:Q_TIMES}, {graph:g, soft:true, timeout:180000}); if (!r.ok) throw new Error("فشل الجلب (" + r.status + ")");
     const rows = JSON.parse(r.text).result || []; let n = 0;
@@ -3524,7 +3527,7 @@ async function fillTimes(){                          // مرور واحد: يج�
 async function importTree(pages, onP){               // استيراد نسخة محفوظة: يبني النسخة المحلية كاملة
   const g = G(); if (!g) throw new Error("لا غراف");
   if (SYNC.running) throw new Error("تجري مزامنة — أعد بعد انتهائها");
-  await openLocal(); SYNC.running = true; syncMsg("يستورد…");
+  await openLocal(); SYNC.running = true; SYNC.t0 = Date.now(); syncMsg("يستورد…");
   try {
   { const t = DB.transaction(["blocks","tree","pages","kv"], "readwrite");
     t.objectStore("blocks").clear(); t.objectStore("tree").clear(); t.objectStore("pages").clear(); t.objectStore("kv").clear(); await txDone(t); }
@@ -4354,7 +4357,8 @@ function tabsInit(){
   const first = (sv && TABS.list.find(t => t.id === sv.cur)) || TABS.list[0];
   rpGraphKey = ""; tabSwitch(first.id);
   setTimeout(async () => {
-    if (!EMBED){ await persistCheck(false); await evictCheck(); }
+    if (!EMBED){ await persistCheck(false); await evictCheck();
+      const g = curGraph(); if (g && !g.token) toast("غراف «" + g.name + "» بلا رمز، فلن يُزامَن — أضفه من الإعدادات (تعديل الغراف) وأشّر «حفظ الرمز»", 9000); }
     RQ.autoSync().then(rpSyncUI); }, 1500);
 }
 /* المسودة تُحفظ حتى تمسحها أنت */
@@ -5407,7 +5411,7 @@ if (!EMBED){
 
 /* ---- مزامنة الوثيقة المعروضة وحدها (زر ↻ أو Alt+R) ---- */
 async function syncDoc(){
-  const d = DOC; if (!d || RQ.SYNC.running) return;
+  const d = DOC; if (!d) return; if (RQ.SYNC.running){ toast("تجري مزامنة بالفعل — انتظر انتهاءها", 3000); return; }
   if (!navigator.onLine){ toast("لا شبكة الآن"); return; }
   await saveDoc(); rpState("يزامن…", "dirty");
   const spec = d.kind === "page" ? {kind:"page", title:d.title} : {kind:"block", uid:d.uid};
