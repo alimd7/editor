@@ -5,11 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- أمان: لا يُسمح للصفحة بأي اتصال بالشبكة (لا fetch ولا XHR ولا مصادر خارجية) -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: 'self'; manifest-src 'self'; worker-src 'self' blob:; font-src 'self'; connect-src https://api.roamresearch.com https://*.api.roamresearch.com:* http://127.0.0.1:47615; media-src http://127.0.0.1:47615;">
-<title>المحرر (Roam)</title>
-<link rel="manifest" href="manifest.webmanifest">
-<script>window.DEST_START="roam";</script>
-<meta name="theme-color" content="#1a7fc4">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a7fc4'/%3E%3Ccircle cx='20' cy='20' r='5' fill='%23fff'/%3E%3Crect x='30' y='16' width='24' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='20' cy='44' r='5' fill='%23fff'/%3E%3Crect x='30' y='40' width='24' height='8' rx='4' fill='%23fff'/%3E%3C/svg%3E">
+<title>المحرر</title>
+<!-- تطبيقان مثبّتان على ملفّ واحد: الوجهة من الرابط (?dest=obsidian)، ولكلٍّ عنوانه وبيانه ولونه وأيقونته -->
+<script>(function(){
+  var ob = /[?&]dest=obsidian\b/.test(location.search);
+  window.DEST_START = ob ? "obsidian" : "roam";
+  var o = ob ? {t:"المحرر (Obsidian)", m:"manifest-obsidian.webmanifest", c:"#7c5cd6", i:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237c5cd6'/%3E%3Ccircle cx='20' cy='20' r='5' fill='%23fff'/%3E%3Crect x='30' y='16' width='24' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='20' cy='44' r='5' fill='%23fff'/%3E%3Crect x='30' y='40' width='24' height='8' rx='4' fill='%23fff'/%3E%3C/svg%3E"}
+             : {t:"المحرر (Roam)", m:"manifest.webmanifest", c:"#1a7fc4", i:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a7fc4'/%3E%3Ccircle cx='20' cy='20' r='5' fill='%23fff'/%3E%3Crect x='30' y='16' width='24' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='20' cy='44' r='5' fill='%23fff'/%3E%3Crect x='30' y='40' width='24' height='8' rx='4' fill='%23fff'/%3E%3C/svg%3E"};
+  document.title = o.t;
+  var add = function(tag, a){ var e = document.createElement(tag); for (var k in a) e.setAttribute(k, a[k]); document.head.appendChild(e); };
+  add("link", {rel:"manifest", href:o.m}); add("meta", {name:"theme-color", content:o.c}); add("link", {rel:"icon", href:o.i});
+})();</script>
 <style>
 :root{
   --bg:#ffffff; --panel:#f6f8fa; --text:#1f2933; --muted:#7b8794; --line:#d9e0e6;
