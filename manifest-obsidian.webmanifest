@@ -1,6 +1,6 @@
 {
  "short_name": "المحرر — Obsidian",
- "start_url": "./obsidian.html",
+ "start_url": "./index.html?dest=obsidian",
  "scope": "./",
  "display": "standalone",
  "dir": "rtl",
