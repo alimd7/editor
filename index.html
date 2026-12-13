@@ -2332,6 +2332,7 @@ function locBox(name){                               // النسخة المحل�
     const loc = RQ.isLocal(name), cur = S.graph === name, run = RQ.SYNC.running && cur;
     const at = +store.get("rqm-syncAt:" + name) || 0;
     msg.textContent = run ? RQ.SYNC.msg : loc ? ("نسخة محلية على هذا الجهاز" + (at ? " · آخر مزامنة: " + new Date(at).toLocaleString("ar-EG") : "")) : "لا نسخة محلية. التحميل يتيح البحث والفتح بلا إنترنت.";
+    if (loc && !run && PERSIST && PERSIST.state) msg.textContent += PERSIST.state === "yes" ? " · الحفظ دائم ✓" : PERSIST.state === "no" ? " · ⚠ الحفظ غير مضمون: قد يمسحها المتصفح" : "";
     const btn = (t, fn, cls) => { const b = h("button", {class:"ghost" + (cls ? " " + cls : ""), onclick:fn}, t); row.appendChild(b); return b; };
     if (run){ btn("إيقاف", () => { RQ.SYNC.stop = true; }, "danger"); return; }
     const withGraph = async fn => {                  // المحرك يعمل على غراف واحد: حوّله مؤقتاً ثم أعِده
@@ -2344,6 +2345,7 @@ function locBox(name){                               // النسخة المحل�
       btn("استورد نسخة…", () => BK.restore(name).then(draw)); }
     else {
       btn("مزامنة الآن", () => go(false)); btn("مزامنة كاملة", () => go(true));
+      if (PERSIST.state !== "yes") btn("اطلب الحفظ الدائم", () => persistCheck(true).then(draw));
       btn("إعادة بناء صفحةً صفحة", () => withGraph(() => RQ.rebuildPages()));
       btn("جلب التواريخ", () => withGraph(() => RQ.fillTimes()));
       btn("استورد نسخة…", () => BK.restore(name).then(draw));
@@ -3561,11 +3563,15 @@ async function dropLocal(){
   await new Promise(res => { const r = indexedDB.deleteDatabase("rqm-"+g.name); r.onsuccess = r.onerror = r.onblocked = () => res(); });
   store.del("rqm-local:"+g.name); store.del("rqm-syncAt:"+g.name); pageCache.clear();
 }
-async function autoSync(){
-  const g = G(); if (!g || !LOC || !navigator.onLine || SYNC.running || QUEUE.length) return;
-  const at = +store.get("rqm-syncAt:"+g.name) || 0; if (store.get("rqm-fullv:"+g.name) === "3" && Date.now() - at < 5 * 60000) return;
-  try { await openLocal(); const fullAt = (await kvGet("fullAt")) || 0; await syncGraph(store.get("rqm-fullv:"+g.name) !== "3" || Date.now() - fullAt > 7 * 86400000); } catch(e){}
+// live: المزامنة الدورية والمحرر مفتوح — سريعةٌ دائماً (التغييرات وحدها)، والكاملة الأسبوعية تبقى لفتح المحرر
+async function autoSync(live){
+  const g = G(); if (!g || !LOC || !navigator.onLine || SYNC.running || QUEUE.length) return false;
+  const at = +store.get("rqm-syncAt:"+g.name) || 0; if (store.get("rqm-fullv:"+g.name) === "3" && Date.now() - at < (live ? 3 : 5) * 60000) return false;
+  try { await openLocal(); const fullAt = (await kvGet("fullAt")) || 0;
+    const full = !live && (store.get("rqm-fullv:"+g.name) !== "3" || Date.now() - fullAt > 7 * 86400000);
+    return (await syncGraph(full)) === true; } catch(e){ return false; }
 }
+async function localCount(){ try { await openLocal(); const st = await W("stats"); return (st && st.n) || 0; } catch(e){ return -1; } }
 
 let QUEUE = []; const PEND = new Set(); let flushing = false;
 const qKey = () => "rqm-queue:" + (G() ? G().name : "");
@@ -3644,7 +3650,7 @@ function markMatches(root, q){                        // ظلّل مواضع ا�
     await txDone(t); await W("move", {rows});
   }
   return {W, rq, kidRange, foldStr, stems, markMatches, isLocal, SYNC, hooks, openLocal, setGraphLocal, loadQueue, flush, enqueue, autoSync, dropLocal,
-    lPutRecs, lShift, lPutPage, lDelete, lMove, fixPages, lRenameRefs,
+    lPutRecs, lShift, lPutPage, lDelete, lMove, fixPages, lRenameRefs, localCount,
     db:() => DB, loc:() => LOC, pending:() => QUEUE.length, pageTitle:g => PT.get(g) || "",
     ROOTHL, diagnose, rootOfBlock, setLoc, roam, fillTimes, importTree, openLocal, rebuildPages,
     async sync(full, scope){ if (QUEUE.length){ await flush(); if (QUEUE.length){ toast("في الطابور تعديلات لم تُرسل بعد — تُزامَن بعد إرسالها"); return false; } } const r = await syncGraph(full, scope); hooks.onSync(); return r; },
@@ -4315,7 +4321,9 @@ function tabsInit(){
   if (!ok(DR.graph)) DR.graph = defGraph();
   const first = (sv && TABS.list.find(t => t.id === sv.cur)) || TABS.list[0];
   rpGraphKey = ""; tabSwitch(first.id);
-  setTimeout(() => RQ.autoSync().then(rpSyncUI), 1500);
+  setTimeout(async () => {
+    if (!EMBED){ await persistCheck(false); await evictCheck(); }
+    RQ.autoSync().then(rpSyncUI); }, 1500);
 }
 /* المسودة تُحفظ حتى تمسحها أنت */
 let draftT = 0;
@@ -5304,6 +5312,48 @@ function rpGraph(){                                  // عند تغيّر إعد
 
 
 
+
+/* ---- بقاء النسخة المحلية: «التخزين الدائم» يمنع المتصفح من مسحها إن غبتَ مدّة أو امتلأ القرص ---- */
+var PERSIST = {state:""};                         // yes: مضمون · no: غير مضمون · na: المتصفح لا يخبر
+var PERSIST_MSG = "المتصفح لم يضمن بقاء النسخة المحلية، فقد يمسحها إن غبت عن المحرر مدّة أو امتلأ القرص. ثبّت المحرر تطبيقاً (أيقونة التثبيت في شريط العنوان) وافتحه منها، ثم اضغط «اطلب الحفظ الدائم» في الإعدادات.";
+async function persistCheck(ask){
+  const st = navigator.storage;
+  if (!st || !st.persisted){ PERSIST.state = "na"; return PERSIST.state; }
+  try { let ok = await st.persisted(); if (!ok && st.persist) ok = await st.persist(); PERSIST.state = ok ? "yes" : "no"; }
+  catch(e){ PERSIST.state = "na"; }
+  if (PERSIST.state === "no"){
+    const last = +store.get("rq-persistWarn") || 0;              // تنبيهٌ واحد في اليوم، أو عند الطلب
+    if (ask || Date.now() - last > 86400000){ store.set("rq-persistWarn", String(Date.now())); toast(PERSIST_MSG, 10000); }
+  } else if (ask) toast(PERSIST.state === "yes" ? "الحفظ دائم ✓ — لن يمسح المتصفح النسخة المحلية" : "هذا المتصفح لا يخبر عن الحفظ الدائم", 5000);
+  return PERSIST.state;
+}
+async function evictCheck(){                         // كان للغراف نسخةٌ محلية ثم وُجدت فارغة: مسحها المتصفح
+  const g = curGraph(); if (!g || !RQ.isLocal(g.name)) return;
+  if ((await RQ.localCount()) === 0)
+    toast("النسخة المحلية لغراف «" + g.name + "» وُجدت فارغة — يبدو أن المتصفح مسحها. ستُنزَّل من Roam عند المزامنة" + (navigator.onLine ? " الآن." : " حين يعود الاتصال."), 10000);
+}
+
+/* ---- المزامنة الحيّة: والمحرر مفتوح، كل بضع دقائق وعند العودة إلى نافذته ---- */
+let LAST_INPUT = 0;
+["keydown", "input", "pointerdown"].forEach(t => document.addEventListener(t, () => { LAST_INPUT = Date.now(); }, true));
+async function liveSync(){
+  if (EMBED || document.hidden || !navigator.onLine || RQ.SYNC.running) return;
+  if (Date.now() - LAST_INPUT < 15000) return;                   // لا مزامنة وأنت تكتب
+  try {
+    if (DOC) await saveDoc();
+    await RQ.flush(); if (RQ.pending()) return;                  // ما كتبتَه يُرسل أولاً
+    if (!(await RQ.autoSync(true))) return;
+    rpSyncUI();
+    const d = DOC, a = document.activeElement;                   // أعِد عرض الصفحة بما جدّ، إلا وأنت داخلها
+    if (d && !(a && a.closest && a.closest("#rpDoc")) && Date.now() - LAST_INPUT > 15000)
+      await openDoc(d.kind === "page" ? {kind:"page", title:d.title} : {kind:"block", uid:d.uid}, true);
+  } catch(e){}
+}
+if (!EMBED){
+  setInterval(liveSync, 4 * 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(liveSync, 1500); });
+  window.addEventListener("online", () => setTimeout(liveSync, 3000));
+}
 
 /* ---- مزامنة الوثيقة المعروضة وحدها (زر ↻ أو Alt+R) ---- */
 async function syncDoc(){
