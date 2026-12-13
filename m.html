@@ -1453,6 +1453,11 @@ async function flush(){
 }
 window.addEventListener("online", flush);
 document.addEventListener("visibilitychange", () => { if (!document.hidden){ flush(); } });
+// بقاء النسخة المحلية: اطلب «التخزين الدائم»، ونبّه مرّةً في اليوم إن لم يضمنه المتصفح (فقد يمسحها إن غبتَ مدّة)
+setTimeout(async () => { try { const st = navigator.storage; if (!st || !st.persisted) return;
+  let ok = await st.persisted(); if (!ok && st.persist) ok = await st.persist();
+  if (!ok && Date.now() - (+store.get("rq-persistWarn") || 0) > 86400000){ store.set("rq-persistWarn", String(Date.now()));
+    toast("المتصفح لم يضمن بقاء النسخة المحلية، فقد يمسحها إن غبت مدّة. أضف المحرر إلى الشاشة الرئيسية وافتحه منها.", 9000); } } catch(e){} }, 2500);
 
 /* خطة إضافة: كتل النص ← أوامر Roam + سجلات محلية + كتل للعرض */
 function plan(blocks, pn, parentUid, pageUid, base, numeric){
