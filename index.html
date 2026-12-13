@@ -3299,7 +3299,7 @@ const Q_TIMES = "[:find ?u ?ct ?et :where [?b :block/uid ?u] [?b :create/time ?c
 async function syncGraph(full, scope){               // scope: معرّف صفحة لمزامنتها وحدها
   const g = G(); if (!g || SYNC.running) return;
   if (!g.token){ toast("أضف رمز الغراف أولاً"); return; }
-  SYNC.running = true; SYNC.stop = false; const t0 = Date.now(); let lastReq = 0, fetched = 0;
+  SYNC.running = true; SYNC.stop = false; SYNC.changed = false; const t0 = Date.now(); let lastReq = 0, fetched = 0;
   const paced = async (q, args, timeout) => {                       // لا نتجاوز حدّ الطلبات في الدقيقة
     for (let tries = 0;; tries++){
       const wait = 1300 - (Date.now() - lastReq); if (wait > 0) await sleep(wait); lastReq = Date.now();
@@ -3363,11 +3363,13 @@ async function syncGraph(full, scope){               // scope: معرّف صفح
         await txDone(t);
       }
       need = d.fetch;
+      if (d.fetch.length || d.del.length || d.moved.length) SYNC.changed = true;      // حُذف شيء أو نُقل أو تغيّر
     }
     if (!full){
       const since = (await kvGet("since")) || 0;
       r = await paced(Q_CHANGED, [since]); if (!r.ok) throw new Error("جلب التغييرات فشل ("+r.status+")");
       const have = new Set(need.map(x => x[0])); for (const x of parse(r)) if (!have.has(x[0])) need.push([x[0], null]);
+      if (need.length) SYNC.changed = true;
     }
     const total = need.length, queue = [];
     { let cur = [], size = 0;
@@ -3574,10 +3576,31 @@ async function autoSync(live){
 async function localCount(){ try { await openLocal(); const st = await W("stats"); return (st && st.n) || 0; } catch(e){ return -1; } }
 
 let QUEUE = []; const PEND = new Set(); let flushing = false;
+const Q_GUARD = "[:find ?u ?s ?pu ?o :in $ [?u ...] :where [?b :block/uid ?u] [?b :block/string ?s] [?p :block/children ?b] [?p :block/uid ?pu] [?b :block/order ?o]]";
+const CONFLICT_MARK = "⚠ تعارض — نسختك: ";
+// كتلةٌ تغيّر نصّها في Roam (من جهازٍ آخر) عمّا كان حين فتحتَها: لا يُكتب فوقها ولا تُحذف.
+// تبقى نسخة Roam في مكانها، وتُضاف نسختك كتلةً جديدة تحتها مباشرة. يرجع null إن لم يبقَ ما يُرسل.
+function guardBody(it, R){
+  const acts = (it.body.actions || []).slice(); let nc = 0, nd = 0;
+  for (const x of it.g){
+    const rem = R.get(x.u); if (!rem || rem.s === x.base) continue;          // لم تتغيّر هناك (أو حُذفت: يبقى السلوك المعتاد)
+    const k = acts.findIndex(a => a.block && a.block.uid === x.u && (a.action === "update-block" || a.action === "delete-block"));
+    if (k < 0) continue;
+    const a = acts[k];
+    if (a.action === "delete-block"){ acts.splice(k, 1); nd++; continue; }
+    if (a.block.string === rem.s){ acts.splice(k, 1); continue; }           // النصّ نفسه في الجهازين
+    acts[k] = {action:"create-block", location:{"parent-uid":rem.p, order:(rem.o || 0) + 1}, block:{uid:newUid(), string:CONFLICT_MARK + a.block.string}};
+    nc++;
+  }
+  if (nc) toast("تعارض: " + AR(nc) + " كتلة عُدّلت في جهاز آخر بعد أن فتحتَها، فبقيت نسخة Roam وأُضيفت نسختك تحتها مبدوءةً بـ«⚠ تعارض»", 9000);
+  if (nd) toast(AR(nd) + " كتلة لم تُحذف لأنها عُدّلت في جهاز آخر بعد أن فتحتَها", 7000);
+  if (!acts.length) return null;
+  return Object.assign({}, it.body, {actions:acts});
+}
 const qKey = () => "rqm-queue:" + (G() ? G().name : "");
 function loadQueue(){ try { QUEUE = JSON.parse(store.get(qKey()) || "[]"); } catch(e){ QUEUE = []; } PEND.clear(); for (const it of QUEUE) for (const u of it.uids || []) PEND.add(u); }
 function saveQueue(){ store.set(qKey(), JSON.stringify(QUEUE)); }
-function enqueue(body, uids){ QUEUE.push({id:newUid(), body, uids:uids || [], tries:0}); for (const u of uids || []) PEND.add(u); saveQueue(); flush(); }
+function enqueue(body, uids, guard){ const it = {id:newUid(), body, uids:uids || [], tries:0}; if (guard && guard.length) it.g = guard; QUEUE.push(it); for (const u of uids || []) PEND.add(u); saveQueue(); flush(); }
 function markRows(uids, cls, on){ for (const u of uids) document.querySelectorAll('.blk[data-u="'+u+'"] > .row').forEach(r => r.classList.toggle(cls, on)); }
 async function flush(){
   if (flushing || !QUEUE.length) return; flushing = true; const g = G(), key = qKey();
@@ -3589,7 +3612,16 @@ async function flush(){
         catch(e){ it.tries++; saveQueue(); if (it.tries === 1 || it.tries % 5 === 0) toast("لم تُنشأ الصفحة بعد، وستُعاد المحاولة: " + e.message, 6000); break; }
         QUEUE.shift(); for (const u of it.uids) PEND.delete(u); store.set(key, JSON.stringify(QUEUE)); hooks.onQueue(); continue;
       }
-      try { r = await roam("write", it.body, {graph:g, soft:true, timeout:30000}); }
+      let body = it.body;
+      if (it.g && it.g.length){                        // كشف التعارض: هل عُدّلت هذه الكتل في Roam بعد أن فتحتَها؟
+        let rows;
+        try { const q = await roam("q", {query:Q_GUARD, args:[it.g.map(x => x.u)]}, {graph:g, soft:true, timeout:30000});
+          if (!q.ok) throw new Error(String(q.status)); rows = JSON.parse(q.text).result || []; }
+        catch(e){ it.tries++; saveQueue(); break; }
+        body = guardBody(it, new Map(rows.map(x => [x[0], {s:x[1], p:x[2], o:x[3]}])));
+        if (!body){ QUEUE.shift(); for (const u of it.uids) PEND.delete(u); store.set(key, JSON.stringify(QUEUE)); hooks.onQueue(); continue; }
+      }
+      try { r = await roam("write", body, {graph:g, soft:true, timeout:30000}); }
       catch(e){ it.tries++; saveQueue(); break; }
       if (!r.ok){
         const benign = r.status === 400 && (it.tries > 0 || it.body.action === "create-page");
@@ -4719,7 +4751,7 @@ async function openDoc(spec, fromHistory){
       d = {kind:"block", title:pgT || "", pageUid:b.g || pgU, rootUid:tr.p, base:tr.o, snap, uid:b.u, q:spec.q, crumbs, hit};
     }
     if (!fromHistory){ const st = {tab:TABS.cur.id, doc:spec.kind === "page" ? {kind:"page", title:spec.title} : {kind:"block", uid:spec.uid}}; if (history.state && history.state.doc) history.pushState(st, ""); else { history.replaceState({base:1}, ""); history.pushState(st, ""); } }
-    DOC = d; activate("page"); model = nodes; editingId = null; HIST.past = []; HIST.future = []; HIST.mark = 0;
+    DOC = d; activate("page"); model = nodes; setTimeout(() => pageCheck(d), 1500); editingId = null; HIST.past = []; HIST.future = []; HIST.mark = 0;
     if (!nodes.length){ const e = mk(""); model.push(e); }
     $("#rpTitle").textContent = d.kind === "page" ? d.title : ""; $("#rpTitle").hidden = d.kind !== "page";
     $("#rpTitle").title = "اضغط لتعديل اسم الصفحة"; $("#rpDay").hidden = true;
@@ -4876,11 +4908,12 @@ async function saveOne(d, list){
     for (const [u, x] of snap){ if (skip.has(u)) continue; if (!sim.has(x.p)) sim.set(x.p, []); sim.get(x.p)[x.i] = u; sp.set(u, x.p); }
     for (const [p, a] of sim) sim.set(p, a.filter(Boolean));
     const oldRootLen = (sim.get(root) || []).length;
-    const ops = [], handled = new Set(), memo = new Map();
+    const ops = [], handled = new Set(), memo = new Map(), baseOf = new Map();   // baseOf: نصّ الكتلة حين فُتحت، لكشف التعارض
+    const baseTxt = u => { const x = snap.get(u); return x ? parseBlk(x.t).s : null; };
     const clean = u => { if (memo.has(u)) return memo.get(u); let ok = D.has(u); if (ok) for (const c of (sim.get(u) || [])) if (!clean(c)){ ok = false; break; } memo.set(u, ok); return ok; };
     const mark = u => { handled.add(u); for (const c of (sim.get(u) || [])) mark(c); };
     for (const u of D) clean(u);
-    for (const u of D){ const p = snap.get(u).p; if (clean(u) && !(D.has(p) && clean(p))){ ops.push({action:"delete-block", block:{uid:u}}); mark(u); const a = sim.get(p); if (a){ const k = a.indexOf(u); if (k >= 0) a.splice(k, 1); } } }
+    for (const u of D){ const p = snap.get(u).p; if (clean(u) && !(D.has(p) && clean(p))){ ops.push({action:"delete-block", block:{uid:u}}); baseOf.set(u, baseTxt(u)); mark(u); const a = sim.get(p); if (a){ const k = a.indexOf(u); if (k >= 0) a.splice(k, 1); } } }
 
     const off = p => p === root ? d.base : 0, moved = [], created = [];
     for (const p of [root].concat(cur.map(x => x.n.uid))){
@@ -4908,14 +4941,16 @@ async function saveOne(d, list){
     const changed = [];
     for (const x of cur){ const s = snap.get(x.n.uid); if (!s || s.t === x.n.text) continue;
       const a = parseBlk(x.n.text), b = parseBlk(s.t), blk = {uid:x.n.uid, string:a.s}; if (a.h !== b.h) blk.heading = a.h;
-      ops.push({action:"update-block", block:blk}); changed.push(x.n.uid); }
+      ops.push({action:"update-block", block:blk}); baseOf.set(x.n.uid, b.s); changed.push(x.n.uid); }
     const depth = u => { let k = 0, x = u; while (snap.has(x)){ k++; x = snap.get(x).p; } return k; };
-    for (const u of [...D].sort((a, b) => depth(a) - depth(b))) if (!handled.has(u)){ ops.push({action:"delete-block", block:{uid:u}}); mark(u); }
+    for (const u of [...D].sort((a, b) => depth(a) - depth(b))) if (!handled.has(u)){ ops.push({action:"delete-block", block:{uid:u}}); baseOf.set(u, baseTxt(u)); mark(u); }
 
     if (ops.length){
       if (RQ.loc()) await RQ.openLocal();            // لا نفتح النسخة المحلية إلا عند وجود ما يُكتب
       if (d.missing){ RQ.enqueue({action:"create-page", page:{title:d.title, uid:d.pageUid}}, []); d.missing = false; await RQ.lPutPage(d.pageUid, d.title); if (!S.pages.includes(d.title)){ S.pages.push(d.title); S.pagesN.push(norm(d.title)); store.set("rq-pages:"+S.graph, S.pages.join("\n")); } }
-      for (let i=0;i<ops.length;i+=50) RQ.enqueue({action:"batch-actions", actions:ops.slice(i, i + 50)}, []);
+      for (let i=0;i<ops.length;i+=50){ const part = ops.slice(i, i + 50);
+        const guard = part.filter(a => a.block && baseOf.get(a.block.uid) != null && (a.action === "update-block" || a.action === "delete-block")).map(a => ({u:a.block.uid, base:baseOf.get(a.block.uid)}));
+        RQ.enqueue({action:"batch-actions", actions:part}, [], guard); }
       // النسخة المحلية
       if (D.size) await RQ.lDelete([...D]);
       const newRootLen = (want.get(root) || []).length;
@@ -5342,12 +5377,27 @@ async function liveSync(){
   try {
     if (DOC) await saveDoc();
     await RQ.flush(); if (RQ.pending()) return;                  // ما كتبتَه يُرسل أولاً
-    if (!(await RQ.autoSync(true))) return;
-    rpSyncUI();
-    const d = DOC, a = document.activeElement;                   // أعِد عرض الصفحة بما جدّ، إلا وأنت داخلها
-    if (d && !(a && a.closest && a.closest("#rpDoc")) && Date.now() - LAST_INPUT > 15000)
-      await openDoc(d.kind === "page" ? {kind:"page", title:d.title} : {kind:"block", uid:d.uid}, true);
+    const synced = await RQ.autoSync(true);
+    if (synced) rpSyncUI();
+    if (DOC) await pageCheck(DOC, synced && RQ.SYNC.changed);   // والصفحة المعروضة: ما حُذف منها أو نُقل
   } catch(e){}
+}
+
+/* ---- فحص الصفحة المعروضة وحدها: المزامنة السريعة ترى المعدَّل ولا ترى المحذوف والمنقول، فتُقارن الصفحة كلّها ---- */
+const PCHK = new Map();                              // آخر فحصٍ لكل صفحة: مرّةً كل دقيقتين على الأكثر
+const inDoc = () => { const a = document.activeElement; return !!(a && a.closest && a.closest("#rpDoc")); };
+async function pageCheck(d, force){
+  if (EMBED || !d || d.missing || !d.pageUid || (d.kind !== "page" && d.kind !== "block")) return;
+  let ch = !!force; const k = S.graph + "|" + d.pageUid;
+  if (navigator.onLine && RQ.loc() && !RQ.SYNC.running && !RQ.pending() && Date.now() - (PCHK.get(k) || 0) > 120000){
+    PCHK.set(k, Date.now()); const t0 = LAST_INPUT;
+    try { const ok = await RQ.sync(false, d.pageUid); if (ok && RQ.SYNC.changed) ch = true; } catch(e){}
+    RQ.SYNC.msg = ""; rpSyncUI();
+    if (LAST_INPUT !== t0 && ch){ if (DOC === d) toast("تغيّرت هذه الصفحة في Roam — اضغط ↻ (Alt+R) لعرض الجديد", 5000); return; }   // كتبتَ أثناء الفحص
+  }
+  if (!ch || DOC !== d) return;
+  if (!d.saving && !inDoc() && Date.now() - LAST_INPUT > 15000) await openDoc(specOf(d), true);
+  else toast("تغيّرت هذه الصفحة في Roam — اضغط ↻ (Alt+R) لعرض الجديد", 5000);
 }
 if (!EMBED){
   setInterval(liveSync, 4 * 60000);
