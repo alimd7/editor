@@ -390,6 +390,9 @@ body.vcview #rpBar,body.vcview #rpRes,body.vcview #destbar,body.vcview #roamBox,
 .vcm .sp{flex:1}
 .vcap{border:1px solid var(--line);border-radius:999px;padding:0 9px;line-height:1.6;color:var(--text);background:none;font-size:1em;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vcap:hover{border-color:var(--accent)}
+.vcap.mv{border-color:var(--accent);color:var(--accent);font-weight:600}
+.vcpair{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.vcpair input{flex:1 1 220px;min-width:0}
 .vcd{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line)}
 .vcd.new{background:#e8912d}.vcd.sent{background:#2ea44f}.vcd.err{background:#d33}
 .vcl{color:var(--muted);font-size:.8em;margin-top:6px}
@@ -3815,7 +3818,7 @@ const specOf = d => d ? (d.kind === "daily" ? {kind:"daily"} : d.kind === "page"
    ============================================================ */
 const VC = (() => {
   const BASE = "http://127.0.0.1:47615";
-  const V = {tok:"", on:false, st:null, rev:-1, cur:"", au:null, playId:"", rate:1, setOpen:false, logOpen:false, longOpen:{}, tsig:"", timer:0, dirty:false, sending:{}, hide:{}, undo:null, ref:null};
+  const V = {tok:"", on:false, st:null, rev:-1, cur:"", au:null, playId:"", rate:1, setOpen:false, logOpen:false, longOpen:{}, tsig:"", timer:0, dirty:false, sending:{}, hide:{}, undo:null, ref:null, need:false};
   const tabName = () => store.get("rq-vc-name") || "المدون الصوتي";
   const enabled = () => !EMBED && store.get("rq-vc-off") !== "1";
   const active = () => !!TABS.cur && TABS.cur.kind === "voice";
@@ -3825,6 +3828,7 @@ const VC = (() => {
   const IC = {
     play:'<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>', pause:'<svg viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></svg>',
     send:'<svg viewBox="0 0 24 24"><path d="M5 4.5h14M12 20V9M7.5 13L12 8.5l4.5 4.5"/></svg>',
+    move:'<svg viewBox="0 0 24 24"><path d="M19.5 9.5A8 8 0 0 0 5.3 7.3M4.5 14.5a8 8 0 0 0 14.2 2.2"/><path d="M5 3.5v4h4M19 20.5v-4h-4"/></svg>',
     again:'<svg viewBox="0 0 24 24"><path d="M3 12h2.5M7.5 8v8M10.5 5v14M13.5 9v6M16.5 6.5v11M19 12h2"/></svg>',
     undo:'<svg viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12H9"/></svg>',
     check:'<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -3838,9 +3842,17 @@ const VC = (() => {
     const r = await fetch(BASE + path, body === undefined ? {headers:{"X-Token":V.tok}} : {method:"POST", headers:{"X-Token":V.tok, "Content-Type":"application/json"}, body:JSON.stringify(body)});
     const j = await r.json(); if (!r.ok) throw new Error(j.err || ("status " + r.status)); return j;
   }
-  async function hello(){
-    try { const r = await fetch(BASE + "/hello"); const j = await r.json(); if (j.app !== "mudawwin-pc") throw 0; V.tok = j.token; V.on = true; V.rev = -1; }
+  async function hello(){                              // البرنامج لا يعطي رمزه لأيّ صفحة: يُربط المحرر مرةً بإذنك ويُحفظ الرمز هنا
+    try { const r = await fetch(BASE + "/hello"); const j = await r.json(); if (j.app !== "mudawwin-pc") throw 0; V.on = true; V.rev = -1;
+      if (j.token) V.tok = j.token; else { V.tok = store.get("rq-vc-tok") || ""; V.need = !V.tok; } }   // (النسخ السابقة من البرنامج كانت تعطيه هنا)
     catch(e){ V.on = false; }
+  }
+  function setTok(t){ store.set("rq-vc-tok", t); V.tok = t; V.need = !t; V.rev = -1; changed(); if (t) tick(); }
+  async function pair(){
+    toast("انظر إلى شاشة الحاسب: نافذةٌ من البرنامج تسألك عن الربط", 8000);
+    try { const r = await fetch(BASE + "/pair", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}); const j = await r.json();
+      if (!r.ok || !j.token) throw new Error(j.err === "denied" ? "لم يُسمح به" : (j.err || ("status " + r.status))); setTok(j.token); toast("رُبط المحرر بالبرنامج"); }
+    catch(e){ toast("تعذّر الربط: " + e.message); }
   }
   const editing = () => { const a = document.activeElement; return !!a && !!a.closest && !!a.closest("#vcView .vcin, #vcView .vcset, #vcPop"); };
   async function tick(){
@@ -3848,9 +3860,9 @@ const VC = (() => {
     if (!enabled()) return;
     const was = V.on;
     if (!V.on) await hello();
-    if (V.on){
+    if (V.on && !V.need){
       try { const s = await api("/state?rev=" + V.rev); if (!s.same){ V.st = s; V.rev = s.rev; changed(); } pushTitles(); }
-      catch(e){ V.on = false; }
+      catch(e){ if (e.message === "token"){ store.set("rq-vc-tok", ""); V.tok = ""; V.need = true; changed(); } else V.on = false; }   // رمزٌ قديم أو مُسح: يُعاد الربط
     }
     if (was !== V.on) changed();
     V.timer = setTimeout(tick, V.on ? (document.hidden ? 12000 : active() ? 2500 : 6000) : 20000);
@@ -3932,19 +3944,24 @@ const VC = (() => {
         acts.push({action:"create-block", location:{"parent-uid":parent, order:"last"}, block:{uid, string:b.text}}); f(b.kids || [], uid, false); } })(n.blocks, pageUid, true);
       const w = await call("write", {action:"batch-actions", actions:acts});
       if (!w.ok) throw new Error("الكتابة فشلت (" + w.status + "): " + w.text.slice(0, 120));
-      const again = !!n.sent; let left = 0;
+      const again = !!n.sent, mv = moved(n); let left = 0;
       if (again && n.sent.uids){                        // استبدال: يُكتب الجديد أوّلاً، ثم يُحذف ما أُرسل قبلُ؛ فإن فشلت الكتابة بقي القديم كما هو
         const gg = CFG.roam.graphs.find(x => x.name === n.sent.graph) || g;
         for (const u of n.sent.uids){ try { const d = await roamFetch(gg.name, gg.token, "write", {action:"delete-block", block:{uid:u}}); if (!d.ok) left++; } catch(e){ left++; } }
       }
-      await op(id, {op:"sent", sent:{graph:g.name, pageUid, title, uids:tops, at:Math.floor(Date.now() / 1000)}});
-      if (left) toast("استُبدل في: " + title + " — لكن تعذّر حذف " + AR(left) + " من الكتل القديمة، فاحذفها بيدك");
-      else toast((again ? "استُبدل في: " : "أُرسل إلى: ") + title); return true;
+      await op(id, {op:"sent", sent:{graph:g.name, pageUid, title, uids:tops, at:Math.floor(Date.now() / 1000), dest:n.dest}});
+      if (left) toast((mv ? "نُقل إلى: " : "استُبدل في: ") + title + " — لكن تعذّر حذف " + AR(left) + " من الكتل القديمة، فاحذفها بيدك");
+      else toast((mv ? "نُقل إلى: " : again ? "استُبدل في: " : "أُرسل إلى: ") + title); return true;
     } catch(e){ toast("تعذّر الإرسال: " + e.message); return false; }
     finally { delete V.sending[id]; drawBar(id); }
   }
 
   /* ---------- الوجهة ---------- */
+  function moved(n){                                   // أُرسلت ثم غُيّرت وجهتها: الإرسال حينئذٍ نقلٌ (يُكتب في الجديدة ثم يُحذف من القديمة)
+    if (!n.sent || !n.dest) return false; const a = n.sent.dest, b = n.dest;
+    if (a) return a.graph !== b.graph || a.page.kind !== b.page.kind || (b.page.kind === "page" && a.page.title !== b.page.title);
+    return n.sent.graph !== b.graph || (b.page.kind === "page" && n.sent.title !== b.page.title);   // ما أُرسل قبل هذه النسخة
+  }
   function popClose(){ const p = $("#vcPop"); if (p) p.remove(); }
   function destPop(id, anchor){
     popClose(); const n = note(id); if (!n) return;
@@ -4048,7 +4065,8 @@ const VC = (() => {
       if (!inLog && n.raw && n.segs.some((s, i) => s.text !== n.raw[i] || s.pick)) b.push(btn("reset", "undo", "أعد النصّ كما ورد من المحوّل"));
       if (!inLog) b.push(btn("again", "again", "أعد التحويل"));
       if (!inLog) b.push(btn("review", "check", n.reviewed ? "جاهزةٌ للإرسال دفعةً — اضغط لإلغاء العلامة" : "راجعتُها: جاهزةٌ للإرسال دفعةً", n.reviewed ? " on" : ""));
-      b.push('<button class="sic' + (n.sent ? " on" : "") + '" data-a="send" title="' + (n.sent ? "استبدل ما أُرسل بهذا النصّ (Enter)" : "أرسل إلى الوجهة (Enter)") + '"' + (V.sending[n.id] ? " disabled" : "") + '>' + IC.send + '</button>');
+      const mv = moved(n);
+      b.push('<button class="sic' + (n.sent ? " on" : "") + '" data-a="send" title="' + (mv ? "انقل إلى الوجهة الجديدة: يُرسل إليها ثم يُحذف من «" + esc(n.sent.title || "") + "» (Enter)" : n.sent ? "استبدل ما أُرسل بهذا النصّ (Enter)" : "أرسل إلى الوجهة (Enter)") + '"' + (V.sending[n.id] ? " disabled" : "") + '>' + (mv ? IC.move : IC.send) + '</button>');
     }
     if (!inLog) b.push(btn("out", "out", "استبعد: يبقى في المسجّل ولا يُحوَّل ثانيةً ولا يدخل السجل (س)"));
     b.push(btn("del", "trash", inLog ? "احذفها من السجل والأرشيف" : "احذف من الأرشيف والمسجّل (Delete)"));
@@ -4078,7 +4096,7 @@ const VC = (() => {
     const cls = n.state === "sent" ? "sent" : n.state === "error" ? "err" : n.reviewed ? "rdy" : "new";
     const tip = n.state === "sent" ? "أُرسلت إلى: " + (n.sent && n.sent.title || "") : n.state === "empty" ? "لا كلام فيه" : n.reviewed ? "جاهزةٌ للإرسال" : "لم تُراجَع";
     let hd = '<div class="vcm"><span>' + esc(when(n.rec)) + '</span><span>' + (n.dur ? mmss(n.dur) : "") + '</span><span>' + esc(n.device || "") + '</span><span class="sp"></span>' +
-      (n.dest ? '<button class="vcap" data-a="dest" title="الوجهة — اضغط لتغييرها">' + esc(destText(n.dest)) + '</button>' : "") + '<span class="vcd ' + cls + '" title="' + esc(tip) + '"></span></div>';
+      (n.dest ? '<button class="vcap' + (moved(n) ? ' mv" title="وجهةٌ جديدة — أُرسلت قبلُ إلى «' + esc(n.sent.title || "") + '». اضغط زرّ النقل، أو اختر الوجهة القديمة لتلغي التغيير">' : '" title="الوجهة — اضغط لتغييرها">') + esc(destText(n.dest)) + '</button>' : "") + '<span class="vcd ' + cls + '" title="' + esc(tip) + '"></span></div>';
     let body = "";
     if (n.state === "wait") body = '<div class="vcmsg">' + (V.st.busy === n.file ? "يُحوَّل الآن…" : "في الانتظار…") + '</div>';
     else if (n.state === "error") body = '<div class="vcmsg">تعذّر التحويل: ' + esc(n.err || "") + ' <button class="vcbtn" data-a="force">أعد المحاولة</button></div>';
@@ -4130,7 +4148,7 @@ const VC = (() => {
       const cp = h("select", {onchange:e => dv({capture:e.target.value}), title:"طريقة الالتقاط"}, h("option", {value:"raw"}, "خام"), h("option", {value:"clean"}, "منقّى")); cp.value = d.capture || "raw";
       box.appendChild(h("div", {class:"dv"}, h("span", {class:"vcd " + (d.on ? "sent" : ""), title:d.on ? "موصول" : "غير موصول"}), txt(d.name, v => v && dv({name:v}), {title:"اسم الجهاز"}), gs,
         txt(d.page, v => dv({page:v}), {placeholder:"الصفحة: اليوم", title:"صفحة الوجهة (فارغة = اليوم)"}), cp,
-        h("label", {title:"T-MARK في سوني، والنقر أو الطقطقة في غيره"}, h("input", {type:"checkbox", checked:d.signals !== false, onchange:e => dv({signals:e.target.checked})}), "الإشارة"),
+        h("label", {title:"علامات T-MARK في مسجّل سوني"}, h("input", {type:"checkbox", checked:d.signals !== false, onchange:e => dv({signals:e.target.checked})}), "الإشارة"),
         h("button", {class:"vcbtn q", onclick:() => dv({unlink:true})}, "فكّ الربط")));
       const fl = Object.keys(d.folders || {}).sort();
       if (fl.length > 1 || (fl.length === 1 && fl[0] !== "")) box.appendChild(h("div", {class:"dv sub"}, h("span", {class:"hint"}, "يُحوَّل من:"), ...fl.map(f => h("label", {dir:"ltr"}, h("input", {type:"checkbox", checked:!!d.folders[f], onchange:e => dv({folders:{[f]:e.target.checked}})}), f || "/"))));
@@ -4151,6 +4169,9 @@ const VC = (() => {
   /* ---------- الرسم ---------- */
   function draw(){
     const v = view(); if (!v || v.hidden) return; V.dirty = false; const y = scrollY; v.innerHTML = "";
+    if (V.on && V.need){ const inp = h("input", {type:"password", dir:"ltr", autocomplete:"off", placeholder:"أو الصق رمز الربط من token.json"});
+      v.appendChild(h("div", {class:"vcempty"}, "البرنامج يعمل، ولم يُربط به هذا المحرر بعد. اضغط «اربط» فتظهر على الحاسب نافذةٌ تسألك، فاختر «نعم». يكفي ذلك مرةً واحدة."));
+      v.appendChild(h("div", {class:"vcpair"}, h("button", {class:"vcbtn", onclick:pair}, "اربط"), inp, h("button", {class:"vcbtn q", onclick:() => { const t = inp.value.trim(); if (t) setTok(t); }}, "احفظ الرمز"))); return; }
     if (!V.on || !V.st){ v.appendChild(h("div", {class:"vcempty"}, "البرنامج الخلفي لا يعمل على هذا الحاسب. شغّله فيظهر هنا ما في الأرشيف.")); return; }
     const s = V.st, wait = notes().filter(waiting).length, ready = notes().filter(n => n.reviewed && n.segs.length && n.state === "new").length;
     const ic = (svg, title, fn, on) => { const b = h("button", {class:"sic" + (on ? " on" : ""), title, onclick:fn}); b.innerHTML = svg; return b; };
