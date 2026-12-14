@@ -2276,12 +2276,13 @@ async function vSend(rec){                            // الكتلة الأم: 
     toast("أُرسل ✓ ← " + (rec.page || "اليوم") + (graphs().length > 1 ? " · " + glabel(g.name) : ""), 2600);
   } catch(e){ rec.err = e.message; try { await vPut(rec); } catch(e2){} toast("لم يُرسل، وهو محفوظ هنا: " + e.message, 4500); }
 }
+let vShowN = 60;                                     // تُعرض الأحدث أوّلاً، و«اعرض الأقدم» يزيدها؛ فلا يبقى تسجيلٌ مخفيّ لا يُحذف
 async function vDrawList(){
   const box = $("#vHist"); let recs = []; try { recs = await vAll(); } catch(e){}
   box.innerHTML = ""; if (!recs.length) return;
   const size = recs.reduce((n, r) => n + (r.blob ? r.blob.size : 0), 0);
   box.appendChild(el("div", "sec", "التسجيلات: " + AR(recs.length) + (size ? " · الصوت " + AR(Math.round(size / 104857.6) / 10) + " م.ب" : "")));
-  for (const r of recs.slice(0, 60)){
+  for (const r of recs.slice(0, vShowN)){
     const d = el("div", "vr"), m = el("div", "vm"), x = el("div", "vx"), a = el("div", "va"), dt = new Date(r.t);
     m.innerHTML = "<b></b><span></span><span></span>"; m.children[0].textContent = r.name + (r.engine === "eleven" ? " · Scribe" : ""); m.children[1].textContent = dt.toLocaleDateString("ar-EG", {day:"numeric", month:"short"}) + " " + p2(dt.getHours()) + ":" + p2(dt.getMinutes()) + " · " + vClock(r.dur || 0);
     m.children[2].textContent = r.sent ? "أُرسل ✓" : (r.err ? "لم يُرسل" : "غير مرسل"); m.children[2].className = r.sent ? "ok" : "no";
@@ -2293,6 +2294,7 @@ async function vDrawList(){
     const del = el("button", "d"); del.textContent = "حذف"; del.onclick = async () => { if (!del._arm){ del._arm = true; del.textContent = "تأكيد الحذف"; setTimeout(() => { del._arm = false; del.textContent = "حذف"; }, 2500); return; } await vDel(r.id); vDrawList(); }; a.appendChild(del);
     d.append(m, x, a); if (r.file){ const f = el("div", "vf"); f.textContent = "الملف: " + r.file; d.appendChild(f); } box.appendChild(d);
   }
+  if (recs.length > vShowN){ const a = el("div", "va"), b = el("button"); b.textContent = "اعرض الأقدم (" + AR(recs.length - vShowN) + " غير معروضة)"; b.onclick = () => { vShowN += 60; vDrawList(); }; a.appendChild(b); box.appendChild(a); }
 }
 function enterVoice(){
   const box = $("#vTpls"); box.innerHTML = "";
