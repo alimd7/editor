@@ -3930,13 +3930,16 @@ const VC = (() => {
       const acts = [], tops = [];
       (function f(list, parent, top){ for (const b of list){ const uid = newUid(); if (top) tops.push(uid);
         acts.push({action:"create-block", location:{"parent-uid":parent, order:"last"}, block:{uid, string:b.text}}); f(b.kids || [], uid, false); } })(n.blocks, pageUid, true);
-      if (n.sent && n.sent.uids)                        // استبدال: يُحذف ما أُرسل قبلُ ثم يُكتب الجديد
-        for (const u of n.sent.uids){ const gg = CFG.roam.graphs.find(x => x.name === n.sent.graph) || g; await roamFetch(gg.name, gg.token, "write", {action:"delete-block", block:{uid:u}}); }
       const w = await call("write", {action:"batch-actions", actions:acts});
       if (!w.ok) throw new Error("الكتابة فشلت (" + w.status + "): " + w.text.slice(0, 120));
-      const again = !!n.sent;
+      const again = !!n.sent; let left = 0;
+      if (again && n.sent.uids){                        // استبدال: يُكتب الجديد أوّلاً، ثم يُحذف ما أُرسل قبلُ؛ فإن فشلت الكتابة بقي القديم كما هو
+        const gg = CFG.roam.graphs.find(x => x.name === n.sent.graph) || g;
+        for (const u of n.sent.uids){ try { const d = await roamFetch(gg.name, gg.token, "write", {action:"delete-block", block:{uid:u}}); if (!d.ok) left++; } catch(e){ left++; } }
+      }
       await op(id, {op:"sent", sent:{graph:g.name, pageUid, title, uids:tops, at:Math.floor(Date.now() / 1000)}});
-      toast((again ? "استُبدل في: " : "أُرسل إلى: ") + title); return true;
+      if (left) toast("استُبدل في: " + title + " — لكن تعذّر حذف " + AR(left) + " من الكتل القديمة، فاحذفها بيدك");
+      else toast((again ? "استُبدل في: " : "أُرسل إلى: ") + title); return true;
     } catch(e){ toast("تعذّر الإرسال: " + e.message); return false; }
     finally { delete V.sending[id]; drawBar(id); }
   }
